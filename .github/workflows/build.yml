@@ -93,7 +93,7 @@ jobs:
 
       - name: Build (arm64 + x86_64)
         env:
-          CGO_LDFLAGS_ALLOW: '-weak_framework'
+          CGO_LDFLAGS_ALLOW: '-Wl,-weak_framework,ScreenCaptureKit'
         run: |
           cd pc
           set +e

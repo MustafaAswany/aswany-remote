@@ -4,7 +4,7 @@ package main
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc -mmacosx-version-min=11.0 -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework Cocoa -framework WebKit -weak_framework ScreenCaptureKit -framework ApplicationServices -framework CoreGraphics -mmacosx-version-min=11.0
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -Wl,-weak_framework,ScreenCaptureKit -framework ApplicationServices -framework CoreGraphics -mmacosx-version-min=11.0
 #include <stdlib.h>
 #include "mac_darwin.h"
 */
