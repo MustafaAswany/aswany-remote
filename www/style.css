@@ -102,6 +102,17 @@ input:focus,textarea:focus{border-color:var(--red2)}
 /* panel */
 #panel{flex:none;height:min(52vh,440px);background:var(--s1);border:1px solid var(--line);border-radius:22px;display:flex;flex-direction:column;overflow:hidden;position:relative;transition:height .22s ease}
 #panel.full{height:calc(100% - 120px)}
+#soloHead{display:none}
+#panel.solo{position:fixed;inset:0;z-index:19;height:auto!important;width:auto!important;border-radius:0;border:0;padding:var(--sat) var(--sar) 0 var(--sal);background:var(--bg);animation:soloIn .22s ease}
+@keyframes soloIn{from{transform:translateY(40px);opacity:.4}}
+#panel.solo #soloHead{display:flex}
+#panel.solo #grab{display:none}
+#panel.solo #panelBody{width:100%;max-width:560px;margin:0 auto;padding:12px 14px calc(16px + var(--sab))}
+#panel.solo .wheelbox{margin:auto 0}
+#panel.solo #wheel{width:min(68vw,300px)}
+#panel.solo .np .npArt{width:84px;height:84px}
+.mbig{position:absolute;inset-inline-end:0;top:0}
+#panel.solo .mbig{display:none}
 #grab{height:20px;display:grid;place-items:center;flex:none;touch-action:none;cursor:grab}
 #grab i{width:42px;height:5px;border-radius:3px;background:var(--line2)}
 #panelBody>*{min-width:0}
@@ -136,6 +147,12 @@ input:focus,textarea:focus{border-color:var(--red2)}
   #padZone{direction:rtl}
   #panel{height:auto!important;width:min(46vw,460px);direction:rtl}
   #grab{display:none}
+  #panel.solo #wheel{width:min(60vh,230px)}
+  #panel.solo #panelBody{max-width:900px;display:grid;grid-template-columns:minmax(0,1fr) auto;grid-auto-rows:min-content;column-gap:24px;align-content:center}
+  #panel.solo #panelBody>*{grid-column:1}
+  #panel.solo #panelBody>.wheelbox{grid-column:2;grid-row:1 / span 5;margin:0}
+  #panel.solo #panelBody>.mediaGlow{grid-row:1}
+  #panel.solo .chips{flex-wrap:wrap}
   #panelBody{padding-top:12px}
   #mbtns button{height:42px}
   .connect-wide #connect{flex-direction:row}

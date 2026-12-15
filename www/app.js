@@ -424,13 +424,29 @@ function renderDock() {
     else openPanel(d);
   }));
 }
-function panelClosed() { curPanel = ''; $('#panel').classList.add('hidden'); $('#panel').classList.remove('full'); $('#panelBody').innerHTML = ''; renderDock(); statsLoop(); presenterStop(); }
+function panelClosed() { curPanel = ''; $('#panel').classList.add('hidden'); $('#panel').classList.remove('full', 'solo'); $('#panelBody').innerHTML = ''; renderDock(); statsLoop(); presenterStop(); }
 function openPanel(name) {
   const was = curPanel;
   curPanel = name; $('#panel').classList.remove('hidden', 'full');
+  setSolo(name === 'media' && S.mediaPage);
   if (!was) pushLayer(panelClosed);
   renderDock(); drawPanel(); statsLoop();
 }
+const PANEL_T = { media: 'الميديا', deck: 'الاختصارات', apps: 'البرامج والنوافذ', power: 'الجهاز' };
+// Panel as a full page of its own instead of sharing the screen with the touchpad.
+function setSolo(on) {
+  const p = $('#panel'); p.classList.toggle('solo', !!on); if (on) p.classList.remove('full');
+  $('#soloT').textContent = PANEL_T[curPanel] || ''; const m = $('#mBig'); if (m) m.innerHTML = ic(on ? 'minimize-2' : 'maximize-2');
+}
+function soloSwitch(on) { setSolo(on); if (curPanel === 'media') { S.mediaPage = !!on; saveS(); } haptic(10); }
+$('#soloBack').innerHTML = ic('arrow-right'); $('#soloMin').innerHTML = ic('minimize-2');
+tap($('#soloBack'), () => closePanel());
+tap($('#soloMin'), () => soloSwitch(false));
+(function () { // swipe down on the page header = back to split view
+  let y0 = null; const h = $('#soloHead');
+  h.addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
+  h.addEventListener('touchend', e => { if (y0 === null) return; const dy = e.changedTouches[0].clientY - y0; y0 = null; if (dy > 50) soloSwitch(false); });
+})();
 function closePanel() { if (!curPanel) return; panelClosed(); popLayer(panelClosed); }
 function drawPanel() {
   const b = $('#panelBody'); b.scrollTop = 0;
@@ -446,7 +462,8 @@ function drawPanel() {
   $('#grab').addEventListener('touchend', e => {
     if (y0 === null) return; const dy = e.changedTouches[0].clientY - y0; y0 = null;
     const p = $('#panel');
-    if (dy < -30) p.classList.add('full');
+    if (dy < -160 || (dy < -30 && p.classList.contains('full'))) soloSwitch(true);
+    else if (dy < -30) p.classList.add('full');
     else if (dy > 30) { if (p.classList.contains('full')) p.classList.remove('full'); else closePanel(); }
   });
   tap($('#grab'), () => $('#panel').classList.toggle('full'));
@@ -915,7 +932,7 @@ function renderMediaPanel(el) {
   clearInterval(mediaTick);
   if (mediaSeg === 'show') { renderPresenter(el); return; }
   el.innerHTML = `<div class="mediaGlow"></div>
-    <div class="np"><div class="npArt" id="npArt"></div><div class="npInfo"><b id="npT"></b><small id="npA"></small><span class="npApp" id="npApp"></span></div></div>
+    <div class="np"><div class="npArt" id="npArt"></div><div class="npInfo"><b id="npT"></b><small id="npA"></small><span class="npApp" id="npApp"></span></div><button class="ib mbig" id="mBig" aria-label="صفحة كاملة"></button></div>
     <div class="prog"><span id="npCur">0:00</span><div class="track" id="npTrack"><i id="npFill"></i><b id="npKnob"></b></div><span id="npDur">0:00</span></div>
     <div class="wheelbox"><button class="seekb" id="wB10" aria-label="-10">${ic('back10')}</button>
       <div id="wheel"><div class="band"></div><svg class="arc" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" stroke="#ffffff12" stroke-width="7"/><circle id="wArc" cx="50" cy="50" r="45" stroke="var(--acc)" stroke-width="7" stroke-dasharray="0 283"/></svg>
@@ -924,6 +941,8 @@ function renderMediaPanel(el) {
       <button class="seekb" id="wF10" aria-label="+10">${ic('fwd10')}</button></div>
     <div class="volchip"><span class="chip" id="volChip"></span></div>
     <div class="chips"><button class="chip" data-k="f">${ic('maximize')}ملء الشاشة</button><button class="chip" data-k="c">${ic('captions')}ترجمة</button><button class="chip" id="toShow">${ic('presentation')}عرض تقديمي</button><button class="chip" data-k="esc">${ic('x')}Esc</button></div>`;
+  $('#mBig').innerHTML = ic($('#panel').classList.contains('solo') ? 'minimize-2' : 'maximize-2');
+  tap($('#mBig'), () => soloSwitch(!$('#panel').classList.contains('solo')));
   tap($('#wPlay'), togglePlay);
   tap($('#wPrev'), () => { mc('prev'); haptic(12); });
   tap($('#wNext'), () => { mc('next'); haptic(12); });
@@ -1327,6 +1346,7 @@ function renderSettings() {
     <div class="kv"><span>العنوان</span><b dir="ltr">${esc(st.pc ? st.pc.ip : '')}</b></div><div class="kv"><span>النظام</span><b>${isMac() ? 'ماك' : 'ويندوز'}</b></div><div class="kv"><span>سرعة الاستجابة</span><b dir="ltr">${st.ping ? st.ping + ' ms' : '—'}</b></div>
     <div class="row" style="margin-top:10px"><button class="btn alt block" id="dc">${ic('unplug')}اقطع الاتصال</button><button class="btn alt block" id="forget">${ic('trash-2')}انسى الكمبيوتر</button></div></div>
   <div class="card"><h3>${ic('sparkles')}لون التطبيق</h3><div class="chips" style="flex-wrap:wrap">${Object.entries(THEMES).map(([k, t]) => `<button class="chip ${S.theme === k ? 'on' : ''}" data-th="${k}"><i class="c" style="background:${t[0]}"></i>${t[2]}</button>`).join('')}<button class="chip ${S.theme === 'art' ? 'on' : ''}" data-th="art">${ic('image')}لون صورة الأغنية</button></div><p class="note">«لون صورة الأغنية» بيغيّر ألوان الميديا ولوحة اللمس حسب غلاف اللي شغال.</p></div>
+  <div class="card"><h3>${ic('disc-3')}الميديا تفتح</h3><div class="chips"><button class="chip ${S.mediaPage ? '' : 'on'}" data-mp="0">${ic('rectangle-horizontal')}نص الشاشة مع لوحة اللمس</button><button class="chip ${S.mediaPage ? 'on' : ''}" data-mp="1">${ic('maximize-2')}صفحة كاملة</button></div><p class="note">وفي أي لوحة: اسحبها لفوق أوي تبقى صفحة كاملة، واسحب العنوان لتحت ترجع نص الشاشة.</p></div>
   <div class="card"><h3>${ic('mouse-pointer-2')}الماوس</h3>
     <div class="rng"><span>سرعة الماوس</span><input type="range" id="sSpeed" min="0.6" max="3.5" step="0.1" value="${S.speed}"></div>
     <div class="rng"><span>سرعة السكرول</span><input type="range" id="sScroll" min="0.3" max="3" step="0.1" value="${S.scroll}"></div>
@@ -1339,6 +1359,7 @@ function renderSettings() {
   tap($('#dc'), () => { userLeft = true; disconnect(); });
   tap($('#forget'), () => { if (st.hi) { delete pcs[st.hi.id]; save('pcs', pcs); } userLeft = true; disconnect(); toast('اتمسح — هتحتاج كود ربط جديد المرة الجاية'); });
   tap($('#outH'), outsideHelp);
+  $$('[data-mp]', el).forEach(b => tap(b, () => { S.mediaPage = b.dataset.mp === '1'; saveS(); renderSettings(); }));
   $$('[data-th]', el).forEach(b => tap(b, () => { S.theme = b.dataset.th; saveS(); applyTheme(); renderSettings(); }));
   $('#sSpeed').addEventListener('input', e => { S.speed = +e.target.value; saveS(); });
   $('#sScroll').addEventListener('input', e => { S.scroll = +e.target.value; saveS(); });
