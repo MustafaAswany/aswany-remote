@@ -49,6 +49,7 @@ func beClipSet(s string) bool    { stubClip = s; rec("clipset %s", s); return tr
 func beFocus(h uint64)           { rec("focus %d", h) }
 func beWinOp(h uint64, o string) { rec("winop %d %s", h, o) }
 func beOpen(t string) error      { rec("open %s", t); return nil }
+func beOpenUI(u string)          { beOpen(u) }
 func beAutostartGet() bool       { return false }
 func beAutostartSet(on bool)     {}
 func beSingleInstance() bool     { return true }

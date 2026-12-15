@@ -1,6 +1,7 @@
 // macOS backend for Aswany Remote: input injection, screen capture, apps, stats, menu-bar icon.
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <WebKit/WebKit.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <math.h>
@@ -316,6 +317,71 @@ void mac_stats(int *cpu, int *ram) {
     }
 }
 
+// ---------------- settings window ----------------
+
+@interface ARWin : NSObject <WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, NSApplicationDelegate>
+@end
+
+static NSWindow *gWin;
+static WKWebView *gWeb;
+static ARWin *gWinDel;
+
+static BOOL isLocal(NSURL *u) {
+    return [u.host isEqualToString:@"127.0.0.1"] || [u.host isEqualToString:@"localhost"];
+}
+
+@implementation ARWin
+- (void)webView:(WKWebView *)w decidePolicyForNavigationAction:(WKNavigationAction *)a decisionHandler:(void (^)(WKNavigationActionPolicy))h {
+    NSURL *u = a.request.URL;
+    if (u && ![u.scheme isEqualToString:@"about"] && !isLocal(u)) {
+        [[NSWorkspace sharedWorkspace] openURL:u]; // outside links go to the normal browser
+        h(WKNavigationActionPolicyCancel);
+        return;
+    }
+    h(WKNavigationActionPolicyAllow);
+}
+- (WKWebView *)webView:(WKWebView *)w createWebViewWithConfiguration:(WKWebViewConfiguration *)c forNavigationAction:(WKNavigationAction *)a windowFeatures:(WKWindowFeatures *)f {
+    if (a.request.URL) [[NSWorkspace sharedWorkspace] openURL:a.request.URL];
+    return nil;
+}
+- (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)v {
+    goShowUI();
+    return YES;
+}
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app {
+    return NO;
+}
+@end
+
+void mac_window_open(const char *curl) {
+    NSString *s = [NSString stringWithUTF8String:curl];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gWinDel) gWinDel = [ARWin new];
+        if (!gWin) {
+            NSRect r = NSMakeRect(0, 0, 1080, 840);
+            gWin = [[NSWindow alloc] initWithContentRect:r
+                                               styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                 backing:NSBackingStoreBuffered
+                                                   defer:NO];
+            gWin.title = @"Aswany Remote";
+            gWin.releasedWhenClosed = NO;
+            gWin.minSize = NSMakeSize(560, 520);
+            gWin.backgroundColor = [NSColor colorWithRed:0.078 green:0.067 blue:0.063 alpha:1];
+            gWin.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+            WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
+            gWeb = [[WKWebView alloc] initWithFrame:r configuration:cfg];
+            gWeb.navigationDelegate = gWinDel;
+            gWeb.UIDelegate = gWinDel;
+            [gWeb setValue:@NO forKey:@"drawsBackground"];
+            gWin.contentView = gWeb;
+            [gWin center];
+        }
+        [gWeb loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:s]]];
+        [NSApp activateIgnoringOtherApps:YES];
+        [gWin makeKeyAndOrderFront:nil];
+    });
+}
+
 // ---------------- menu-bar icon ----------------
 
 @interface ARTray : NSObject <NSMenuDelegate>
@@ -354,6 +420,8 @@ void mac_tray_run(const void *icon, int iconLen) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         gTray = [ARTray new];
+        if (!gWinDel) gWinDel = [ARWin new];
+        NSApp.delegate = gWinDel;
         gItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
         NSImage *img = [[NSImage alloc] initWithData:[NSData dataWithBytes:icon length:iconLen]];
         if (img) {

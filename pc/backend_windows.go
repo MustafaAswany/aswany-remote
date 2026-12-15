@@ -499,6 +499,30 @@ func bePower(op string, after int) error {
 	return nil
 }
 
+// beOpenUI shows the settings page in its own app window (Edge app mode), not a browser tab.
+func beOpenUI(u string) {
+	var edge string
+	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
+		p := filepath.Join(base, `Microsoft\Edge\Application\msedge.exe`)
+		if base != "" {
+			if _, err := os.Stat(p); err == nil {
+				edge = p
+				break
+			}
+		}
+	}
+	if edge == "" {
+		beOpen(u)
+		return
+	}
+	prof := filepath.Join(beConfigDir(), "ui")
+	err := exec.Command(edge, "--app="+u, "--user-data-dir="+prof, "--window-size=1120,860",
+		"--no-first-run", "--no-default-browser-check", "--disable-features=Translate").Start()
+	if err != nil {
+		beOpen(u)
+	}
+}
+
 func beOpen(target string) error {
 	t, _ := syscall.UTF16PtrFromString(target)
 	o, _ := syscall.UTF16PtrFromString("open")

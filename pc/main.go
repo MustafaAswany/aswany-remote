@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -38,7 +37,7 @@ func main() {
 		// Already running: just show the pairing page of the running copy.
 		for p := basePort; p < basePort+10; p++ {
 			if pingLocal(p) {
-				beOpen(fmt.Sprintf("http://127.0.0.1:%d/local/pair.html", p))
+				showRunningCopy(p)
 				break
 			}
 		}
@@ -58,7 +57,7 @@ func main() {
 		tray = false
 	}
 	if !tray && realBackend {
-		beOpen(s.PairURL())
+		beOpenUI(s.PairURL())
 	}
 	runTray(s)
 }

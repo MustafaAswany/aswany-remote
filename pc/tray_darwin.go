@@ -58,13 +58,20 @@ func goTrayFlags() C.int {
 	return C.int(f)
 }
 
+//export goShowUI
+func goShowUI() {
+	if traySrv != nil {
+		go beOpenUI(traySrv.PairURL())
+	}
+}
+
 //export goTrayClick
 func goTrayClick(tag C.int) {
 	t := int(tag)
 	go func() {
 		switch t {
 		case 1:
-			beOpen(traySrv.PairURL())
+			beOpenUI(traySrv.PairURL())
 		case 2:
 			beAutostartSet(!beAutostartGet())
 		case 3:

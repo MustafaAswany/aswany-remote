@@ -4,7 +4,7 @@ package main
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc -mmacosx-version-min=11.0 -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework Cocoa -framework ApplicationServices -framework CoreGraphics -mmacosx-version-min=11.0
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework ApplicationServices -framework CoreGraphics -mmacosx-version-min=11.0
 #include <stdlib.h>
 #include "mac_darwin.h"
 */
@@ -327,6 +327,13 @@ func bePower(op string, after int) error {
 }
 
 func beOpen(target string) error { return exec.Command("open", target).Start() }
+
+// beOpenUI shows the settings page in the app's own window.
+func beOpenUI(u string) {
+	cs := C.CString(u)
+	C.mac_window_open(cs)
+	C.free(unsafe.Pointer(cs))
+}
 
 func beApps() []AppLink {
 	home, _ := os.UserHomeDir()

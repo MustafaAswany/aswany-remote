@@ -266,6 +266,8 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		beOpenPerm(q.Get("open"))
 		s.mu.Lock()
+	case "/api/show":
+		go beOpenUI(s.PairURL())
 	case "/api/open":
 		s.cfg.OpenLAN = q.Get("on") == "1"
 		s.save()
@@ -378,7 +380,7 @@ func (s *Server) popPairPage() {
 	}
 	s.mu.Unlock()
 	if ok {
-		beOpen(s.PairURL())
+		beOpenUI(s.PairURL())
 	}
 }
 

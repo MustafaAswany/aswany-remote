@@ -168,7 +168,7 @@ func trayMenu() {
 	pDestroyMenu.Call(m)
 	switch cmd {
 	case cmdPair:
-		beOpen(traySrv.PairURL())
+		beOpenUI(traySrv.PairURL())
 	case cmdFolder:
 		os.MkdirAll(beDownloadsDir(), 0o755)
 		beOpen(beDownloadsDir())
@@ -197,7 +197,7 @@ func trayProc(hwnd, msg, wp, lp uintptr) uintptr {
 		case 0x0205, 0x0202: // right / left button up
 			trayMenu()
 		case 0x0203: // double click
-			beOpen(traySrv.PairURL())
+			beOpenUI(traySrv.PairURL())
 		}
 		return 0
 	case taskbarMsg != 0 && uint32(msg) == taskbarMsg:
