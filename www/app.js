@@ -244,6 +244,28 @@ function renderPcs() {
   $$('#pcList .pc').forEach(b => tap(b, () => { const p = all[+b.dataset.i]; userLeft = false; connect({ ip: p.ip, port: p.port || PORT, id: p.id }); toast('بيتصل...'); }));
 }
 tap($('#rescan'), scan);
+const DL = {
+  win: { name: 'ويندوز', url: PAGES + 'AswanyRemote-Setup.exe' },
+  mac: { name: 'ماك', url: PAGES + 'AswanyRemote-mac.dmg', cmd: 'curl -fsSL ' + PAGES + 'install-mac.sh | sh' },
+};
+const openUrl = u => nat('openUrl', { url: u }).catch(() => window.open(u, '_blank'));
+const copyText = t => nat('clipboardWrite', { text: t }).catch(() => navigator.clipboard.writeText(t)).then(() => toast('اتنسخ'), () => toast('معرفش ينسخ'));
+$$('#getPc [data-os]').forEach(b => tap(b, () => {
+  const d = DL[b.dataset.os];
+  sheet(`<h2>برنامج ${d.name}</h2><p>البرنامج بيتثبت على الكمبيوتر مش على الموبايل. ابعت اللينك لنفسك (واتساب أو إيميل) وافتحه من الكمبيوتر.</p>
+    <div class="row" style="flex-direction:column">
+      <button class="btn block" id="dShare">${ic('send')}ابعت اللينك للكمبيوتر</button>
+      <button class="btn alt block" id="dCopy">${ic('copy')}انسخ اللينك</button>
+      ${d.cmd ? `<button class="btn alt block" id="dCmd">${ic('copy')}انسخ أمر التثبيت (Terminal)</button>` : ''}
+      <button class="btn alt block" id="dOpen">${ic('link')}افتح صفحة التحميل</button>
+    </div>
+    <p class="note" style="color:var(--mut);font-size:12px;margin-top:10px;direction:ltr;text-align:left;word-break:break-all">${esc(d.url)}</p>`, el => {
+    tap($('#dShare', el), () => nat('share', { text: 'Aswany Remote — ' + d.name + ': ' + d.url, title: 'ابعت لينك البرنامج' }).catch(() => navigator.share ? navigator.share({ text: d.url }) : copyText(d.url)));
+    tap($('#dCopy', el), () => copyText(d.url));
+    if (d.cmd) tap($('#dCmd', el), () => copyText(d.cmd));
+    tap($('#dOpen', el), () => openUrl(PAGES));
+  });
+}));
 $('#manual').addEventListener('submit', e => {
   e.preventDefault();
   const v = $('#ipIn').value.trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));

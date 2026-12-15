@@ -126,6 +126,8 @@ input:focus,textarea:focus{border-color:var(--red2)}
 .round:active{transform:scale(.94)}
 .row{display:flex;gap:8px}
 .row .key{flex:1}
+.row .btn.block + .btn.block{margin-top:0}
+#getPc .row{gap:8px}
 .card{background:var(--s1);border:1px solid var(--line);border-radius:var(--r);padding:14px;flex:none}
 .card h3{font-size:15px;font-weight:700;margin-bottom:10px;display:flex;align-items:center;gap:8px}
 .card h3 svg{stroke:var(--red3)}

@@ -122,6 +122,33 @@ public class NativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void openUrl(PluginCall call) {
+        try {
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(call.getString("url", "")));
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(i);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("open failed");
+        }
+    }
+
+    @PluginMethod
+    public void share(PluginCall call) {
+        try {
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(android.content.Intent.EXTRA_TEXT, call.getString("text", ""));
+            android.content.Intent c = android.content.Intent.createChooser(i, call.getString("title", "Aswany Remote"));
+            c.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(c);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("share failed");
+        }
+    }
+
+    @PluginMethod
     public void setVolumeKeys(PluginCall call) {
         volumeKeys = call.getBoolean("on", false);
         call.resolve();
