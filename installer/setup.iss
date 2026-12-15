@@ -1,11 +1,11 @@
 ; Aswany Remote — Windows installer (Inno Setup 6)
-#ifndef Ver
-  #define Ver "1.0"
+#ifndef AppVer
+  #define AppVer "1.0"
 #endif
 [Setup]
 AppId={{6F3B1C52-8A1E-4C55-9E0B-A5A7E0D2C911}
 AppName=Aswany Remote
-AppVersion={#Ver}
+AppVersion={#AppVer}
 AppPublisher=Mustafa Alaswany
 AppPublisherURL=https://mustafaalaswany.com
 DefaultDirName={autopf}\Aswany Remote
