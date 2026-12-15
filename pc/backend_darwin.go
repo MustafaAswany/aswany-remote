@@ -510,6 +510,11 @@ func beOpenPerm(which string) {
 	case "ax":
 		C.mac_ax_trusted(1)
 		beOpen("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+	case "reset":
+		exec.Command("tccutil", "reset", "Accessibility", "com.aswany.remote.mac").Run()
+		exec.Command("tccutil", "reset", "ScreenCapture", "com.aswany.remote.mac").Run()
+		C.mac_ax_trusted(1)
+		beOpen("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
 	case "screen":
 		C.mac_screen_request()
 		beOpen("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")

@@ -312,6 +312,15 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		beOpenPerm(q.Get("open"))
 		s.mu.Lock()
+	case "/api/update":
+		have := s.updBuild > 0
+		s.mu.Unlock()
+		if q.Get("check") == "1" {
+			s.checkUpdate()
+		} else if have {
+			go func() { log.Println("manual update:", s.RunUpdate()) }()
+		}
+		s.mu.Lock()
 	case "/api/show":
 		go beOpenUI(s.PairURL())
 	case "/api/open":

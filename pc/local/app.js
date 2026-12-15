@@ -52,6 +52,9 @@ function render() {
   document.querySelectorAll('[data-perm]').forEach(b => b.onclick = () => post('/api/perm?open=' + b.dataset.perm));
   // settings
   const nm = $('#name'); if (document.activeElement !== nm) nm.value = info.name;
+  $('#verTxt').innerHTML = info.update ? `النسخة اللي عندك <b>${esc(info.ver)}</b> — <span style="color:var(--acc)">في نسخة أحدث جاهزة.</span>` : `النسخة اللي عندك <b>${esc(info.ver)}</b>. البرنامج بيشيك لوحده كل ساعة وبيحدّث نفسه لما مفيش موبايل متوصل.`;
+  if (!updBusy) $('#updNow').textContent = info.update ? 'حدّث دلوقتي' : 'شيك على تحديث';
+  $('#permCard').hidden = info.os !== 'darwin';
   $('#auto').checked = info.autostart; $('#openLan').checked = !!info.openLan;
   const d = info.devices || [];
   $('#devs').innerHTML = d.length ? d.map(x => `<div class="dev">${ic('smartphone')}<b>${esc(x.Name)}</b><small>${x.Online ? '<span style="color:var(--ok)">متصل دلوقتي</span>' : 'آخر مرة ' + new Date(x.Last * 1000).toLocaleDateString('ar-EG')}</small><button class="btn ghost" data-rm="${esc(x.ID)}">انسى</button></div>`).join('') : '<div class="empty">لسه مفيش موبايل مربوط.</div>';
@@ -62,6 +65,15 @@ function render() {
 async function refresh() { try { info = await api('/api/info'); render(); } catch (e) { $('#side').innerHTML = '<b>البرنامج مقفول</b>'; } }
 $('#saveName').onclick = async () => { info = await api('/api/rename?name=' + encodeURIComponent($('#name').value), { method: 'POST' }); render(); };
 $('#auto').onchange = async e => { info = await api('/api/autostart?on=' + (e.target.checked ? 1 : 0), { method: 'POST' }); render(); };
+let updBusy = false;
+$('#updNow').onclick = async () => {
+  if (updBusy) return; updBusy = true; const b = $('#updNow');
+  if (info.update) { b.textContent = 'بينزّل التحديث… البرنامج هيقفل ويفتح لوحده'; await post('/api/update'); return; }
+  b.textContent = 'بيشيك…'; info = await api('/api/update?check=1', { method: 'POST' }); updBusy = false; render();
+  if (!info.update) { b.textContent = 'عندك آخر نسخة ✓'; setTimeout(() => render(), 2500); }
+};
+$('#updSite').onclick = () => post('/api/openurl?u=' + encodeURIComponent(info.site));
+$('#permReset').onclick = () => post('/api/perm?open=reset');
 $('#openLan').onchange = async e => { info = await api('/api/open?on=' + (e.target.checked ? 1 : 0), { method: 'POST' }); render(); };
 
 /* ---------- chat ---------- */

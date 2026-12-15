@@ -547,6 +547,7 @@ void mac_tray_run(const void *icon, int iconLen) {
         addItem(@"يشتغل مع تشغيل الماك", 2);
         addItem(@"يظهر في الـ Dock", 7);
         addItem(@"تحديث جديد — ثبّته دلوقتي", 4);
+        addItem(@"شيك على تحديث…", 8);
         addItem(@"صفحة التحميل (تطبيق الموبايل)", 5);
         [gMenu addItem:[NSMenuItem separatorItem]];
         addItem(@"خروج", 9);

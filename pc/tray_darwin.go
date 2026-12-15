@@ -82,6 +82,16 @@ func goTrayClick(tag C.int) {
 			if beSelfUpdate() != nil {
 				beOpen(pagesURL)
 			}
+		case 8:
+			traySrv.checkUpdate()
+			if traySrv.updBuild > 0 {
+				trayNotify("Aswany Remote", "في نسخة جديدة — بينزّلها ويثبتها دلوقتي...")
+				if beSelfUpdate() != nil {
+					beOpen(pagesURL)
+				}
+			} else {
+				trayNotify("Aswany Remote", "عندك آخر نسخة ("+Version+")")
+			}
 		case 5:
 			beOpen(pagesURL)
 		case 6:
