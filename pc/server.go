@@ -63,6 +63,12 @@ type client struct {
 	sync   bool
 	held   map[string]bool
 	btn    map[int]bool
+	mu     sync.Mutex
+	artID  string
+	since  int64
+	batt   int
+	chg    bool
+	model  string
 }
 
 func (c *client) send(v any) {
@@ -89,6 +95,8 @@ type Server struct {
 	appsTime  time.Time
 	updBuild  int
 	outbox    map[string]outItem
+	media     *mediaHub
+	chat      *chatStore
 	nonces    map[string]time.Time
 	phoneClip string
 }
@@ -105,7 +113,7 @@ func newPin() string {
 }
 
 func NewServer() *Server {
-	s := &Server{clients: map[*client]bool{}, outbox: map[string]outItem{}, nonces: map[string]time.Time{}, pin: newPin(), qrKey: randHex(12), qrTime: time.Now()}
+	s := &Server{clients: map[*client]bool{}, outbox: map[string]outItem{}, media: &mediaHub{}, nonces: map[string]time.Time{}, pin: newPin(), qrKey: randHex(12), qrTime: time.Now()}
 	dir := beConfigDir()
 	os.MkdirAll(dir, 0o700)
 	s.cfgPath = filepath.Join(dir, "config.json")
@@ -125,6 +133,7 @@ func NewServer() *Server {
 		s.cfg.Devices = map[string]*Device{}
 	}
 	s.save()
+	s.chat = newChatStore()
 	return s
 }
 
@@ -208,6 +217,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/upload", s.handleUpload)
 	mux.HandleFunc("/file", s.handleFile)
 	mux.HandleFunc("/dl", s.handleDl)
+	mux.HandleFunc("/chatfile", s.handleChatFile)
 	mux.HandleFunc("/nonce", s.handleNonce)
 	mux.HandleFunc("/cmd", s.handleCmd)
 	lsub, _ := fs.Sub(localFS, "local")
@@ -253,30 +263,44 @@ func (s *Server) localOnly(h http.Handler) http.Handler {
 func (s *Server) PairURL() string { return fmt.Sprintf("http://127.0.0.1:%d/local/pair.html", s.port) }
 
 func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/api/send" {
-		s.handleSend(w, r)
+	if strings.HasPrefix(r.URL.Path, "/api/chat") {
+		if r.Method != "POST" && !(r.URL.Path == "/api/chat" || r.URL.Path == "/api/chat/file") {
+			http.Error(w, "POST", 405)
+			return
+		}
+		s.handleChatAPI(w, r)
+		return
+	}
+	if r.URL.Path == "/api/openurl" && r.Method == "POST" {
+		if u, err := url.Parse(r.URL.Query().Get("u")); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+			beOpen(u.String())
+		}
+		w.Write([]byte("{}"))
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	q := r.URL.Query()
-	if r.URL.Path == "/api/push" && r.Method == "POST" {
-		b, _ := io.ReadAll(io.LimitReader(r.Body, 100000))
-		if len(b) > 0 {
-			s.broadcast(map[string]any{"t": "push", "s": string(b)})
-		}
-	}
+
 	if r.URL.Path != "/api/info" && r.Method != "POST" {
 		http.Error(w, "POST", 405)
 		return
 	}
 	s.mu.Lock()
 	switch r.URL.Path {
+	case "/api/kick":
+		for c := range s.clients {
+			if c.authed && (c.devID == q.Get("id") || q.Get("id") == "*") {
+				c.send(map[string]any{"t": "kicked"})
+				go func(c *client) { time.Sleep(150 * time.Millisecond); c.ws.Close() }(c)
+			}
+		}
 	case "/api/revoke":
 		delete(s.cfg.Devices, q.Get("id"))
 		s.save()
 		for c := range s.clients {
 			if c.devID == q.Get("id") {
-				c.ws.Close()
+				c.send(map[string]any{"t": "kicked", "forget": true})
+				go func(c *client) { time.Sleep(150 * time.Millisecond); c.ws.Close() }(c)
 			}
 		}
 	case "/api/rename":
@@ -317,9 +341,28 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		devs = append(devs, dev{id, d.Name, d.Last, on})
 	}
 	sort.Slice(devs, func(i, j int) bool { return devs[i].Last > devs[j].Last })
+	type conn struct {
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		IP    string `json:"ip"`
+		Since int64  `json:"since"`
+		Batt  int    `json:"batt"`
+		Chg   bool   `json:"chg"`
+		Model string `json:"model"`
+	}
+	conns := []conn{}
+	for c := range s.clients {
+		if c.authed {
+			host, _, _ := net.SplitHostPort(c.remote)
+			c.mu.Lock()
+			conns = append(conns, conn{c.devID, c.name, host, c.since, c.batt, c.chg, c.model})
+			c.mu.Unlock()
+		}
+	}
+	sort.Slice(conns, func(i, j int) bool { return conns[i].Since < conns[j].Since })
 	out := map[string]any{
 		"name": s.cfg.Name, "port": s.port, "pin": s.pin, "key": s.qrKey, "ips": localIPs(),
-		"phones": 0, "devices": devs, "ver": Version, "update": s.updBuild, "site": pagesURL,
+		"connected": conns, "chatSeq": s.chat.lastSeq(), "devices": devs, "ver": Version, "update": s.updBuild, "site": pagesURL,
 		"locked": time.Now().Before(s.pinLock), "openLan": s.cfg.OpenLAN,
 	}
 	s.mu.Unlock()
@@ -349,6 +392,17 @@ func (s *Server) udpResponder() {
 		s.mu.Unlock()
 		b, _ := json.Marshal(map[string]any{"app": "aswany-remote", "name": name, "id": s.cfg.ID, "port": s.port, "ver": Version})
 		pc.WriteTo(b, addr)
+	}
+}
+
+func (s *Server) kickAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		if c.authed {
+			c.send(map[string]any{"t": "kicked"})
+			go func(c *client) { time.Sleep(150 * time.Millisecond); c.ws.Close() }(c)
+		}
 	}
 }
 
@@ -432,6 +486,9 @@ type msg struct {
 	Path  string   `json:"path"`
 	On    bool     `json:"on"`
 	Quiet bool     `json:"quiet"`
+	V     float64  `json:"v"`
+	Seq   int64    `json:"seq"`
+	Mon   int      `json:"mon"`
 }
 
 // privateAddr reports whether a remote address is on a local network (not the internet).
@@ -504,9 +561,19 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 func (s *Server) welcome(c *client) {
 	c.authed = true
 	c.sid = randHex(16)
+	c.since = time.Now().Unix()
+	c.batt = -1
 	exe, title := beActive()
 	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs()})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
+	s.ensureMedia()
+	h := s.media
+	h.mu.Lock()
+	ms, art := h.state, h.art
+	h.mu.Unlock()
+	if ms.St != "" {
+		s.sendMedia(c, ms, art)
+	}
 }
 
 func (s *Server) preAuth(c *client, m *msg, nonce string) {
@@ -719,6 +786,23 @@ func (s *Server) handle(c *client, m *msg) {
 				c.send(map[string]any{"t": "clipok", "ok": ok})
 			}
 		}
+	case "mc":
+		s.mediaCmd(m.Op, m.V)
+	case "chat":
+		if t := strings.TrimSpace(m.S); t != "" && len(t) < 200000 {
+			s.postChat(ChatMsg{From: "phone", Dev: c.name, Kind: "text", Text: t})
+		}
+	case "chatlist":
+		c.send(map[string]any{"t": "chatlist", "list": s.chat.since(m.Seq, 200), "full": m.Seq == 0})
+	case "chatshot":
+		go s.chatScreenshot("phone")
+	case "devinfo":
+		c.mu.Lock()
+		c.batt, c.chg = m.N, m.On
+		if m.Name != "" && len(m.Name) < 60 {
+			c.model = m.Name
+		}
+		c.mu.Unlock()
 	case "sync":
 		s.mu.Lock()
 		c.sync = m.On
@@ -769,13 +853,13 @@ func (s *Server) handle(c *client, m *msg) {
 		c.send(map[string]any{"t": "stats", "v": beStats()})
 	case "shot":
 		go func() {
-			jpg, info, err := beShot(m.W, m.Q)
+			jpg, info, err := beShot(m.W, m.Q, m.Mon)
 			if err != nil {
 				c.send(map[string]any{"t": "shot", "err": err.Error()})
 				return
 			}
 			// One mutex-ordered pair: metadata then the JPEG bytes.
-			c.send(map[string]any{"t": "shot", "sw": info.SW, "sh": info.SH, "cx": info.CX, "cy": info.CY, "w": info.W, "h": info.H})
+			c.send(map[string]any{"t": "shot", "sw": info.SW, "sh": info.SH, "cx": info.CX, "cy": info.CY, "w": info.W, "h": info.H, "mon": info.Mon, "count": info.Count})
 			c.ws.Write(opBin, jpg)
 		}()
 	case "ping":
@@ -846,8 +930,16 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "upload failed", 500)
 		return
 	}
-	go trayNotify("ملف جديد من الموبايل", filepath.Base(path))
-	json.NewEncoder(w).Encode(map[string]any{"ok": true, "name": filepath.Base(path), "size": n})
+	dev := "الموبايل"
+	s.mu.Lock()
+	for c := range s.clients {
+		if c.authed && c.sid == sid {
+			dev = c.name
+		}
+	}
+	s.mu.Unlock()
+	cm := s.postChat(ChatMsg{From: "phone", Dev: dev, Kind: "file", Name: filepath.Base(path), Size: n, Img: isImageName(path), Path: path})
+	json.NewEncoder(w).Encode(map[string]any{"ok": true, "name": filepath.Base(path), "size": n, "id": cm.ID})
 }
 
 // ---- updates ----

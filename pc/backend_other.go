@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // Stub backend used for development and automated tests on non-Windows systems.
@@ -102,7 +103,7 @@ func beConfigDir() string {
 	}
 	return filepath.Join(os.TempDir(), "aswany-remote-config")
 }
-func beShot(maxW, q int) ([]byte, ShotInfo, error) {
+func beShot(maxW, q, mon int) ([]byte, ShotInfo, error) {
 	w, h := 640, 360
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
@@ -112,7 +113,10 @@ func beShot(maxW, q int) ([]byte, ShotInfo, error) {
 	}
 	var out bytes.Buffer
 	jpeg.Encode(&out, img, &jpeg.Options{Quality: 60})
-	return out.Bytes(), ShotInfo{SW: 1920, SH: 1080, CX: stubX, CY: stubY, W: w, H: h}, nil
+	if mon < 1 || mon > 2 {
+		mon = 1
+	}
+	return out.Bytes(), ShotInfo{SW: 1920, SH: 1080, CX: stubX, CY: stubY, W: w, H: h, Mon: mon, Count: 2}, nil
 }
 
 func runTray(s *Server)            { select {} }
@@ -127,3 +131,62 @@ func stubLines(clear bool) []string {
 	}
 	return out
 }
+
+// ---- fake media for tests ----
+var stubMedia = MediaState{St: "paused", Title: "أغنية تجربة", Artist: "فنان", App: "Spotify.exe", Pos: 42, Dur: 215, Vol: 35, CanSeek: true}
+
+func startMedia(on func(MediaState)) (func(string, float64), func(), error) {
+	done := make(chan struct{})
+	first := true
+	emit := func() {
+		stubMu.Lock()
+		ms := stubMedia
+		stubMu.Unlock()
+		if first {
+			ms.Art = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc2NCcgaGVpZ2h0PSc2NCc+PHJlY3Qgd2lkdGg9JzY0JyBoZWlnaHQ9JzY0JyBmaWxsPScjMWU4YWQ2Jy8+PGNpcmNsZSBjeD0nMzInIGN5PSczMicgcj0nMTgnIGZpbGw9JyNmNWE1MjQnLz48L3N2Zz4="
+			first = false
+		}
+		on(ms)
+	}
+	go func() {
+		for {
+			emit()
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Second):
+				stubMu.Lock()
+				if stubMedia.St == "playing" {
+					stubMedia.Pos++
+				}
+				stubMu.Unlock()
+			}
+		}
+	}()
+	send := func(op string, v float64) {
+		rec("media %s %g", op, v)
+		stubMu.Lock()
+		switch op {
+		case "toggle":
+			if stubMedia.St == "playing" {
+				stubMedia.St = "paused"
+			} else {
+				stubMedia.St = "playing"
+			}
+		case "vol":
+			stubMedia.Vol = int(v)
+			stubMedia.Muted = false
+		case "mute":
+			stubMedia.Muted = !stubMedia.Muted
+		case "seek":
+			stubMedia.Pos += v
+		case "seekto":
+			stubMedia.Pos = v
+		}
+		stubMu.Unlock()
+		emit()
+	}
+	return send, func() { close(done) }, nil
+}
+
+func beReveal(p string) { rec("reveal %s", p) }

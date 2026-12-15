@@ -10,7 +10,7 @@ void mac_scroll(int dx, int dy);
 void mac_key(int kc, int down);
 void mac_text(const char *s);
 void mac_media(int key);
-int mac_shot(int maxW, unsigned char **out, int *ow, int *oh, double *l, double *t, double *sw, double *sh, double *cx, double *cy);
+int mac_shot(int maxW, int mon, unsigned char **out, int *ow, int *oh, double *l, double *t, double *sw, double *sh, double *cx, double *cy, int *idx, int *count);
 void mac_free(void *p);
 int mac_ax_trusted(int prompt);
 int mac_screen_ok(void);

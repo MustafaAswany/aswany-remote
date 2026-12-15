@@ -58,6 +58,8 @@ type ShotInfo struct {
 	SW, SH int // source monitor size
 	CX, CY int // cursor position relative to the monitor
 	W, H   int // jpeg size
+	Mon    int // 1-based monitor shown
+	Count  int // number of monitors
 }
 
 type AppLink struct {

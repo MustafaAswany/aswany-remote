@@ -208,51 +208,6 @@ func (s *Server) handleFile(w http.ResponseWriter, r *http.Request) {
 	serveAttachment(w, r, p, filepath.Base(p))
 }
 
-// POST /api/send?name= (local only) — the PC user sends a file to the connected phones.
-func (s *Server) handleSend(w http.ResponseWriter, r *http.Request) {
-	if r.Method != "POST" {
-		http.Error(w, "POST", 405)
-		return
-	}
-	n := s.authedCount()
-	w.Header().Set("Content-Type", "application/json")
-	if n == 0 {
-		io.Copy(io.Discard, r.Body)
-		json.NewEncoder(w).Encode(map[string]any{"ok": false, "phones": 0})
-		return
-	}
-	dir := filepath.Join(beConfigDir(), "outbox")
-	os.MkdirAll(dir, 0o700)
-	// drop files older than a day
-	if ents, err := os.ReadDir(dir); err == nil {
-		for _, e := range ents {
-			if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > 24*time.Hour {
-				os.Remove(filepath.Join(dir, e.Name()))
-			}
-		}
-	}
-	name := safeName(r.URL.Query().Get("name"))
-	id := randHex(8)
-	path := filepath.Join(dir, id)
-	f, err := os.Create(path)
-	if err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	size, err := io.Copy(f, r.Body)
-	f.Close()
-	if err != nil {
-		os.Remove(path)
-		http.Error(w, "failed", 500)
-		return
-	}
-	s.mu.Lock()
-	s.outbox[id] = outItem{path: path, name: name, at: time.Now()}
-	s.mu.Unlock()
-	s.broadcast(map[string]any{"t": "file", "id": id, "name": name, "size": size})
-	json.NewEncoder(w).Encode(map[string]any{"ok": true, "phones": n})
-}
-
 // GET /dl?sid=&id= — the phone fetches a file the PC sent.
 func (s *Server) handleDl(w http.ResponseWriter, r *http.Request) {
 	cors(w)
@@ -314,7 +269,7 @@ func (s *Server) handleCmd(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var m msg
-	if json.Unmarshal(body, &m) != nil || (m.T != "k" && m.T != "pow" && m.T != "pause") {
+	if json.Unmarshal(body, &m) != nil || (m.T != "k" && m.T != "pow" && m.T != "pause" && m.T != "mc") {
 		http.Error(w, "bad command", 400)
 		return
 	}

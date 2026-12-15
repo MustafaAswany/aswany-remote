@@ -82,6 +82,7 @@ const (
 	cmdFolder    = 3
 	cmdUpdate    = 4
 	cmdSite      = 5
+	cmdKick      = 6
 	cmdQuit      = 9
 )
 
@@ -150,7 +151,10 @@ func trayMenu() {
 	}
 	add(0, status, 0x1) // grayed
 	pAppendMenu.Call(m, 0x800, 0, 0)
-	add(cmdPair, "ربط موبايل / الإعدادات", 0)
+	add(cmdPair, "افتح Aswany Remote", 0)
+	if n > 0 {
+		add(cmdKick, "اقطع اتصال الموبايل", 0)
+	}
 	add(cmdFolder, "الملفات اللي جت من الموبايل", 0)
 	var chk uintptr
 	if beAutostartGet() {
@@ -175,6 +179,8 @@ func trayMenu() {
 	switch cmd {
 	case cmdPair:
 		beOpenUI(traySrv.PairURL())
+	case cmdKick:
+		traySrv.kickAll()
 	case cmdFolder:
 		os.MkdirAll(beDownloadsDir(), 0o755)
 		beOpen(beDownloadsDir())
@@ -200,10 +206,10 @@ func trayProc(hwnd, msg, wp, lp uintptr) uintptr {
 	switch {
 	case msg == wmTray:
 		switch lp & 0xffff {
-		case 0x0205, 0x0202: // right / left button up
+		case 0x0205, 0x007B: // right button up / context menu
 			trayMenu()
-		case 0x0203: // double click
-			beOpenUI(traySrv.PairURL())
+		case 0x0202, 0x0203: // left click or double click: show the window
+			go beOpenUI(traySrv.PairURL())
 		}
 		return 0
 	case taskbarMsg != 0 && uint32(msg) == taskbarMsg:
@@ -225,7 +231,7 @@ func runTray(s *Server) {
 	wc := wndClassEx{wndProc: syscall.NewCallback(trayProc), instance: inst, className: cls}
 	wc.size = uint32(unsafe.Sizeof(wc))
 	pRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc)))
-	trayHwnd, _, _ = pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("Aswany Remote"))), 0, 0, 0, 0, 0, 0, 0, inst, 0)
+	trayHwnd, _, _ = pCreateWindowEx.Call(0, uintptr(unsafe.Pointer(cls)), uintptr(unsafe.Pointer(u16("AswanyRemoteTrayWnd"))), 0, 0, 0, 0, 0, 0, 0, inst, 0)
 	r, _, _ := pRegisterWindowMsg.Call(uintptr(unsafe.Pointer(u16("TaskbarCreated"))))
 	taskbarMsg = uint32(r)
 

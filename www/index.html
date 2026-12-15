@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<!-- ============ connect ============ -->
 <div id="connect" class="screen">
   <div class="brand">
     <div class="logo" id="logo"></div>
@@ -19,7 +20,7 @@
   <div class="found">
     <div class="found-head"><span id="scanLabel">بيدوّر على الكمبيوتر...</span><button id="rescan" class="ghost" aria-label="دوّر تاني"></button></div>
     <div id="pcList"></div>
-    <button class="btn alt block" id="qrBtn" style="margin-bottom:8px"></button>
+    <button class="btn alt block" id="qrBtn"></button>
     <div id="wolList"></div>
     <form id="manual">
       <input id="ipIn" inputmode="decimal" dir="ltr" placeholder="192.168.1.10" autocomplete="off">
@@ -29,36 +30,58 @@
   <div class="found" id="getPc">
     <div class="found-head"><span><b style="color:var(--tx)">أول مرة؟</b> ثبّت البرنامج على الكمبيوتر</span></div>
     <div class="row"><button class="btn block" data-os="win">ويندوز</button><button class="btn block" data-os="mac">ماك</button></div>
-    <p class="help" style="margin-top:10px">وخلّي الموبايل والكمبيوتر على نفس الواي فاي.</p>
+    <p class="help">وخلّي الموبايل والكمبيوتر على نفس الواي فاي.</p>
   </div>
 </div>
 
+<!-- ============ remote ============ -->
 <div id="main" class="screen hidden">
   <header id="top">
-    <button id="pill" class="pill"><i class="dot"></i><span id="pcName">—</span><small id="pingMs"></small></button>
-    <div id="appChip" class="appchip"></div>
-  </header>
-
-  <section class="tab" id="tab-mouse">
-    <div id="padWrap">
-      <div id="pad"><div class="pad-hint" id="padHint">حرّك صباعك هنا<small>لمسة = كليك · صباعين = كليك يمين وسكرول · 3 صوابع = تبديل البرامج</small></div></div>
-      <div id="strip" aria-label="سكرول"></div>
+    <button id="pcBtn" class="pcbtn"><span class="pcdot"></span><span class="pctx"><b id="pcName">—</b><small id="ctx"></small></span></button>
+    <div class="topacts">
+      <button class="ib" id="goScreen" aria-label="الشاشة"></button>
+      <button class="ib" id="goChat" aria-label="المشاركة"><i class="badge hidden" id="chatBadge"></i></button>
+      <button class="ib" id="goSettings" aria-label="الإعدادات"></button>
     </div>
-    <div id="mbtns"><button data-b="0">شمال</button><button data-b="2" class="mid"></button><button data-b="1">يمين</button></div>
-    <div id="mtools"></div>
-  </section>
-
-  <section class="tab hidden" id="tab-deck"></section>
-  <section class="tab hidden" id="tab-media"></section>
-  <section class="tab hidden" id="tab-screen"></section>
-  <section class="tab hidden" id="tab-more"></section>
-
-  <nav id="nav"></nav>
+  </header>
+  <div id="smart"></div>
+  <div id="stage">
+    <div id="padZone">
+      <div id="padWrap">
+        <div id="pad"><canvas id="trail"></canvas><div class="pad-hint" id="padHint"></div><div class="airhud hidden" id="airHud"></div></div>
+        <div id="strip" aria-label="سكرول"></div>
+      </div>
+      <div id="mbtns"><button data-b="0">شمال</button><button data-b="2" class="mid"></button><button data-b="1">يمين</button></div>
+    </div>
+    <section id="panel" class="hidden"><div id="grab"><i></i></div><div id="panelBody"></div></section>
+  </div>
+  <nav id="dock"></nav>
 </div>
+
+<!-- ============ pages ============ -->
+<section id="pg-screen" class="page hidden">
+  <header class="phead"><button class="ib back" data-back></button><b>شاشة الكمبيوتر</b><span class="sp"></span><button class="chip" id="vMon"></button><button class="ib" id="vQ"></button></header>
+  <div id="view"><img id="viewImg" alt=""><div id="viewCur" class="hidden"></div><div class="viewmsg" id="viewMsg">بيجيب شاشة الكمبيوتر...</div><div class="live" id="vLive"><i></i><span></span></div></div>
+  <div class="vtools"><button class="tool" id="vKb"></button><button class="tool" id="vFit"></button><button class="tool" id="vShot"></button></div>
+  <p class="vhint">لمسة = كليك · لمستين = دبل كليك · ضغطة طويلة = كليك يمين · صباعين = تكبير</p>
+</section>
+
+<section id="pg-chat" class="page hidden">
+  <header class="phead"><button class="ib back" data-back></button><span class="chatttl"><b>المشاركة</b><small id="chatSub"></small></span><span class="sp"></span><button class="ib" id="chatFiles" aria-label="ملفات الكمبيوتر"></button><button class="ib" id="chatShot" aria-label="صوّر الشاشة"></button></header>
+  <div id="chatList"></div>
+  <div id="chatQuick"></div>
+  <form id="composer"><button type="button" class="ib" id="attach"></button><textarea id="chatIn" rows="1" placeholder="اكتب رسالة أو لينك..."></textarea><button class="ib send" id="chatSend"></button></form>
+</section>
+
+<section id="pg-settings" class="page hidden">
+  <header class="phead"><button class="ib back" data-back></button><b>الإعدادات</b></header>
+  <div class="pbody" id="setBody"></div>
+</section>
 
 <div id="kbar" class="hidden"></div>
 <textarea id="kb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
 <div id="qrView" class="hidden"><video id="qrVid" playsinline muted></video><div class="qrFrame"></div><p>وجّه الكاميرا على الـ QR اللي ظاهر في برنامج الكمبيوتر</p><button class="btn" id="qrClose">إلغاء</button></div>
+<div id="viewer" class="hidden"><img id="viewerImg" alt=""><div class="vbar"><button class="btn alt" id="viewerX">قفل</button><button class="btn" id="viewerSave">حفظ على الموبايل</button></div></div>
 <div id="veil" class="hidden"><div class="veil-box"><div class="spin"></div><b id="veilText">بيحاول يتصل تاني...</b><button id="veilBtn" class="ghost">اختار كمبيوتر تاني</button></div></div>
 <div id="sheetBg" class="hidden"><div id="sheet"></div></div>
 <div id="toast"></div>

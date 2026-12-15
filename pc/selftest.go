@@ -31,7 +31,7 @@ func runSelfTest() int {
 	got := beClipGet()
 	check("clipboard", okSet && got == txt, fmt.Sprintf("%q", got))
 
-	jpg, info, err := beShot(960, 60)
+	jpg, info, err := beShot(960, 60, 0)
 	okShot := err == nil && len(jpg) > 500
 	if okShot {
 		cfg, e := jpeg.DecodeConfig(bytes.NewReader(jpg))
@@ -52,6 +52,34 @@ func runSelfTest() int {
 	apps := beApps()
 	check("start menu apps", true, fmt.Sprintf("%d apps", len(apps)))
 
+	mgot := make(chan MediaState, 4)
+	cmd, stop, merr := startMedia(func(ms MediaState) {
+		select {
+		case mgot <- ms:
+		default:
+		}
+	})
+	if merr == nil {
+		select {
+		case ms := <-mgot:
+			check("now playing reader", true, fmt.Sprintf("state=%q vol=%d app=%q", ms.St, ms.Vol, ms.App))
+			cmd("vol", 37)
+			time.Sleep(2500 * time.Millisecond)
+			last := ms
+			for len(mgot) > 0 {
+				last = <-mgot
+			}
+			check("set volume", last.Vol == 37 || last.Vol < 0, fmt.Sprintf("vol=%d (-1 = no audio device on this machine)", last.Vol))
+		case <-time.After(40 * time.Second):
+			check("now playing reader", false, "no state in 40s")
+		}
+		stop()
+	} else {
+		check("now playing reader", false, merr.Error())
+	}
+	cs := newChatStore()
+	m := cs.add(ChatMsg{From: "pc", Kind: "text", Text: "test"})
+	check("chat store", len(cs.since(m.Seq-1, 10)) == 1, "")
 	s := NewServer()
 	err = s.Start()
 	check("server start", err == nil && pingLocal(s.port), fmt.Sprintf("port %d err=%v", s.port, err))

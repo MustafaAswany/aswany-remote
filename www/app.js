@@ -1,4 +1,4 @@
-/* Aswany Remote — phone UI. Runs inside the Android app (Capacitor) or straight from the PC's own web server. */
+/* Aswany Remote — phone app. Runs inside the Android app (Capacitor) or straight from the PC's own web server. */
 (function () {
 'use strict';
 const $ = (s, r) => (r || document).querySelector(s);
@@ -10,14 +10,17 @@ const PORT = 8765;
 const NATIVE = !!(window.Capacitor && Capacitor.isNativePlatform && Capacitor.isNativePlatform());
 const WEB = !NATIVE; // served by the PC itself
 const nat = (m, o) => (NATIVE && Capacitor.nativePromise) ? Capacitor.nativePromise('AswanyNative', m, o || {}) : Promise.reject(new Error('no native'));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/* ---------- storage ---------- */
+/* ---------- storage & settings ---------- */
 const load = (k, d) => { try { const v = localStorage.getItem('ar.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const save = (k, v) => { try { localStorage.setItem('ar.' + k, JSON.stringify(v)); } catch (e) {} };
-const S = Object.assign({ speed: 1.6, scroll: 1, natural: true, accel: true, haptic: true, buttons: true, volkeys: true, awake: true, clipSync: true, callPause: false, callResume: false, deckAuto: true, deck: 'general', jog: {}, shotQ: 1 }, load('set', {}));
+const S = Object.assign({ speed: 1.6, scroll: 1, natural: true, accel: true, haptic: true, buttons: true, volkeys: true, awake: true, deckAuto: true, deck: 'general', jog: {}, shotQ: 1, clipSync: true, callPause: false, callResume: false, lefty: false, airFlip: false, air: false }, load('set', {}));
+S.air = false; // never start in air mode
 const saveS = () => save('set', S);
-let pcs = load('pcs', {});       // id -> {name, ip, port, token}
-let custom = load('custom', {}); // deckId -> [{n, k|tx|url}]
+let pcs = load('pcs', {});       // id -> {name, ip, port, token, macs}
+let custom = load('custom', {}); // deckId -> [{n, k|tx|url|steps}]
 let dev = load('dev', null);
 if (!dev) {
   const rnd = [...crypto.getRandomValues(new Uint8Array(12))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -34,20 +37,35 @@ function haptic(ms) {
   nat('vibrate', { ms }).catch(() => { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} });
 }
 let toastT;
-function toast(t) {
-  const el = $('#toast'); el.textContent = t; el.classList.add('show');
-  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), 2200);
+function toast(t, act) {
+  const el = $('#toast');
+  el.innerHTML = esc(t) + (act ? `<button>${esc(act.label)}</button>` : '');
+  el.classList.toggle('act', !!act);
+  if (act) $('button', el).onclick = () => { el.classList.remove('show'); act.fn(); };
+  el.classList.add('show');
+  clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('show'), act ? 4500 : 2200);
 }
+// Back button support: every overlay pushes a history entry; Android's back button pops it.
+const layers = [];
+function pushLayer(close) { layers.push(close); history.pushState({ l: layers.length }, ''); }
+window.addEventListener('popstate', () => { const f = layers.pop(); if (f) f(true); });
+function popLayer(fn) { const i = layers.lastIndexOf(fn); if (i >= 0) { layers.splice(i, 1); history.back(); } }
 function sheet(html, onOpen) {
+  const open = !$('#sheetBg').classList.contains('hidden');
   $('#sheet').innerHTML = html; $('#sheetBg').classList.remove('hidden');
+  if (!open) pushLayer(sheetClosed);
   if (onOpen) onOpen($('#sheet'));
 }
-function closeSheet() { $('#sheetBg').classList.add('hidden'); $('#sheet').innerHTML = ''; }
+function sheetClosed() { $('#sheetBg').classList.add('hidden'); $('#sheet').innerHTML = ''; fsOpen = false; }
+function closeSheet() { if ($('#sheetBg').classList.contains('hidden')) return; sheetClosed(); popLayer(sheetClosed); }
 $('#sheetBg').addEventListener('click', e => { if (e.target.id === 'sheetBg') closeSheet(); });
-// Fast, haptic taps: fire on touchend/click once.
-function tap(el, fn) {
-  el.addEventListener('click', e => { e.preventDefault(); fn(e); });
-}
+function tap(el, fn) { if (el) el.addEventListener('click', e => { e.preventDefault(); fn(e); }); }
+const fsize = n => n > 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : (n || 0) + ' B';
+const fmtT = s => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const hue = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) % 360; return h; };
+const openUrl = u => nat('openUrl', { url: u }).catch(() => window.open(u, '_blank'));
+const copyText = t => nat('clipboardWrite', { text: t }).catch(() => navigator.clipboard.writeText(t)).then(() => toast('اتنسخ'), () => toast('معرفش ينسخ'));
+
 
 /* ---------- SHA-256 / HMAC (plain JS: the PC-served page is not a secure context, so no WebCrypto) ---------- */
 const K256 = [], H256 = [];
@@ -81,10 +99,12 @@ function hmacHex(key, msg) {
 window.__hmacHex = hmacHex; // used by the automated tests
 
 /* ---------- connection ---------- */
-let ws = null, st = { on: false, hi: null, pc: null, sid: '', exe: '', title: '', want: false, tries: 0, qk: '' };
-let pingT, lastPong = 0;
+let ws = null;
+const st = { on: false, hi: null, pc: null, sid: '', exe: '', title: '', want: false, tries: 0, qk: '', os: 'windows', real: true };
+let pingT, devT;
 const send = o => { if (ws && ws.readyState === 1 && st.on) ws.send(JSON.stringify(o)); };
 const raw = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+const base = () => `http://${st.pc.ip}:${st.pc.port || PORT}`;
 const isMac = () => st.os === 'darwin';
 // Windows combo -> the Mac combo that does the same thing.
 const MAC_SPECIAL = { 'alt+tab': ['cmd', 'tab'], 'win+d': ['f11'], 'win+tab': ['ctrl', 'up'], 'win+e': ['cmd', 'space'], 'win+shift+s': ['cmd', 'shift', '4'],
@@ -97,6 +117,7 @@ function mapKeys(k, m) {
   return MAC_SPECIAL[k.join('+')] || k.map(x => x === 'ctrl' ? 'cmd' : x === 'win' ? 'ctrl' : x);
 }
 const keys = (k, n, m) => { k = mapKeys(k, m); send(n ? { t: 'k', k, n } : { t: 'k', k }); };
+const mc = (op, v) => send({ t: 'mc', op, v: v || 0 });
 
 function connect(pc, opts) {
   opts = opts || {};
@@ -106,13 +127,12 @@ function connect(pc, opts) {
   try { sock = new WebSocket(`ws://${pc.ip}:${pc.port || PORT}/ws`); } catch (e) { fail(); return; }
   ws = sock; sock.binaryType = 'blob';
   const to = setTimeout(() => { if (sock.readyState !== 1) { try { sock.close(); } catch (e) {} } }, 4000);
-  sock.onmessage = ev => { if (typeof ev.data === 'string') onMsg(JSON.parse(ev.data)); else onFrame(ev.data); };
-  sock.onclose = () => { clearTimeout(to); if (ws !== sock) return; const was = st.on; st.on = false; clearInterval(pingT); nativeState(); was ? lost() : fail(); };
+  sock.onmessage = ev => { if (typeof ev.data === 'string') { try { onMsg(JSON.parse(ev.data)); } catch (e) { console.error(e); } } else onFrame(ev.data); };
+  sock.onclose = () => { clearTimeout(to); if (ws !== sock) return; const was = st.on; st.on = false; clearInterval(pingT); clearInterval(devT); nativeState(); was ? lost() : fail(); };
   sock.onerror = () => {};
   function fail() {
     if (st.on) return;
-    if (opts.silent) { lost(); return; }
-    if (!$('#main').classList.contains('hidden')) { lost(); return; }
+    if (opts.silent || !$('#main').classList.contains('hidden')) { lost(); return; }
     toast('مش قادر يوصل للكمبيوتر — اتأكد إن البرنامج شغال ونفس الواي فاي');
     showConnect();
   }
@@ -134,9 +154,9 @@ function lost() {
     connect(st.pc, { silent: true });
   }, Math.min(800 + st.tries * 400, 3000));
 }
-tap($('#veilBtn'), () => { disconnect(); });
+tap($('#veilBtn'), () => { userLeft = true; disconnect(); });
 function disconnect() {
-  st.want = false; st.on = false; clearTimeout(reT); clearInterval(pingT);
+  st.want = false; st.on = false; clearTimeout(reT); clearInterval(pingT); clearInterval(devT);
   if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; }
   $('#veil').classList.add('hidden'); nativeState(); showConnect();
 }
@@ -153,41 +173,58 @@ function onMsg(m) {
     case 'unknown': if (pcs[st.hi.id]) { delete pcs[st.hi.id].token; save('pcs', pcs); } raw({ t: 'pairreq', id: dev.id, name: dev.name }); break;
     case 'needpin': askPin(); break;
     case 'bad': pinError(m); break;
-    case 'paired': pcs[st.hi.id] = { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, token: m.token }; save('pcs', pcs); closeSheet(); haptic(30); break;
-    case 'ok':
-      st.on = true; st.sid = m.sid; st.tries = 0; st.real = m.real; st.os = m.os || 'windows';
-      if (pcs[st.hi.id]) { Object.assign(pcs[st.hi.id], { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT }); save('pcs', pcs); }
-      save('last', st.hi.id);
-      $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title);
-      clearInterval(pingT); pingT = setInterval(() => send({ t: 'ping', n: Date.now() % 1e9 }), 2500);
-      nativeState(); st.qk = '';
-      if (pcs[st.hi.id]) { pcs[st.hi.id].macs = m.macs || pcs[st.hi.id].macs || []; save('pcs', pcs); nat('saveTarget', { ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: pcs[st.hi.id].token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
-      send({ t: 'sync', on: !!S.clipSync }); setTimeout(pushPhoneClip, 400); processShared();
-      if (m.perm && m.perm.ax === false) permSheet();
-      break;
-    case 'pong': { const ms = (Date.now() % 1e9) - m.n; $('#pingMs').textContent = ms >= 0 && ms < 5000 ? ms + 'ms' : ''; lastPong = Date.now(); break; }
+    case 'paired': pcs[st.hi.id] = Object.assign(pcs[st.hi.id] || {}, { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, token: m.token }); save('pcs', pcs); closeSheet(); haptic(30); break;
+    case 'ok': onConnected(m); break;
+    case 'pong': { const ms = (Date.now() % 1e9) - m.n; st.ping = ms >= 0 && ms < 5000 ? ms : 0; break; }
     case 'app': setApp(m.exe, m.title); break;
+    case 'media': onMedia(m.m); break;
     case 'clip': onClip(m.s); break;
     case 'clipok': toast(m.ok ? 'اتبعت للكمبيوتر' : 'معرفش يكتب على الكليببورد'); break;
+    case 'clipsync': lastClip = m.s; save('lastClip', lastClip); nat('clipboardWrite', { text: m.s }).then(() => toast('اتنسخ من الكمبيوتر')).catch(() => {}); break;
     case 'wins': renderWins(m.list || []); break;
-    case 'apps': renderApps(m.list || []); break;
+    case 'apps': appsAll = m.list || []; drawApps(); break;
     case 'stats': onStats(m.v); break;
     case 'shot': shotMeta = m; if (m.err) shotErr(m.err); break;
     case 'powok': onPow(m); break;
-    case 'clipsync': lastClip = m.s; save('lastClip', lastClip); nat('clipboardWrite', { text: m.s }).then(() => toast('اتنسخ من الكمبيوتر')).catch(() => {}); break;
     case 'ls': renderFs(m); break;
-    case 'file': dl(`http://${st.pc.ip}:${st.pc.port || PORT}/dl?sid=${st.sid}&id=${m.id}`, m.name); toast('ملف جاي من الكمبيوتر: ' + m.name); haptic(30); break;
-    case 'push': onPush(m.s); break;
+    case 'chatlist': onChatList(m); break;
+    case 'chatmsg': onChatMsg(m.m); break;
+    case 'chatclear': chat = []; saveChat(); renderChat(); break;
+    case 'kicked':
+      if (m.forget && st.hi) { delete pcs[st.hi.id]; save('pcs', pcs); }
+      userLeft = true; disconnect(); toast(m.forget ? 'الكمبيوتر شال الموبايل ده من الأجهزة المربوطة' : 'الكمبيوتر قطع الاتصال'); break;
   }
+}
+function onConnected(m) {
+  st.on = true; st.sid = m.sid; st.tries = 0; st.real = m.real; st.os = m.os || 'windows';
+  const p = pcs[st.hi.id];
+  if (p) { Object.assign(p, { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, macs: m.macs || p.macs || [] }); save('pcs', pcs);
+    nat('saveTarget', { ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: p.token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
+  save('last', st.hi.id);
+  $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title);
+  clearInterval(pingT); pingT = setInterval(() => send({ t: 'ping', n: Date.now() % 1e9 }), 2500);
+  nativeState(); st.qk = '';
+  send({ t: 'sync', on: !!S.clipSync }); setTimeout(pushPhoneClip, 400); processShared();
+  loadChat(); send({ t: 'chatlist', seq: chatSeq() });
+  sendDevInfo(); clearInterval(devT); devT = setInterval(sendDevInfo, 120000);
+  if (m.perm && m.perm.ax === false) permSheet();
+}
+let battery = null;
+function sendDevInfo() {
+  const go = b => send({ t: 'devinfo', n: b ? Math.round(b.level * 100) : -1, on: !!(b && b.charging), name: dev.name });
+  if (battery) return go(battery);
+  if (navigator.getBattery) navigator.getBattery().then(b => { battery = b; b.addEventListener('levelchange', () => go(b)); b.addEventListener('chargingchange', () => go(b)); go(b); }).catch(() => go(null));
+  else go(null);
 }
 function nativeState() {
   nat('setVolumeKeys', { on: !!(st.on && S.volkeys) }).catch(() => {});
   nat('keepAwake', { on: !!(st.on && S.awake) }).catch(() => {});
+  nat('volumeSession', { on: !!(st.on && S.volkeys), vol: media.vol >= 0 ? media.vol : 50, name: st.hi ? st.hi.name : '' }).catch(() => {});
 }
 
 /* ---------- pairing PIN ---------- */
 function askPin() {
-  sheet(`<h2>اكتب كود الربط</h2><p>الكود ظهر دلوقتي على شاشة الكمبيوتر <b>${esc(st.hi.name)}</b> (6 أرقام). لو مش ظاهر، دوس على أيقونة Aswany Remote جنب الساعة.</p>
+  sheet(`<h2>اكتب كود الربط</h2><p>الكود ظاهر دلوقتي على شاشة الكمبيوتر <b>${esc(st.hi.name)}</b> (6 أرقام). لو مش ظاهر، دوس على أيقونة Aswany Remote جنب الساعة.</p>
     <input class="pin" id="pinIn" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="••••••">
     <div class="err" id="pinErr"></div>
     <div class="acts"><button class="btn alt" id="pinNo">إلغاء</button><button class="btn" id="pinOk">ربط</button></div>`, el => {
@@ -195,7 +232,7 @@ function askPin() {
     const go = () => { const v = inp.value.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/\D/g, ''); if (v.length === 6) raw({ t: 'pair', id: dev.id, name: dev.name, pin: v }); };
     inp.addEventListener('input', () => { if (inp.value.replace(/\D/g, '').length === 6) go(); });
     tap($('#pinOk', el), go);
-    tap($('#pinNo', el), () => { closeSheet(); disconnect(); });
+    tap($('#pinNo', el), () => { closeSheet(); userLeft = true; disconnect(); });
   });
 }
 function pinError(m) {
@@ -204,50 +241,48 @@ function pinError(m) {
   e.textContent = m.locked || m.left <= 0 ? 'محاولات كتير غلط — استنى دقيقتين وهيظهر كود جديد على الكمبيوتر' : `الكود غلط — فاضل ${m.left} محاولات`;
   const i = $('#pinIn'); if (i) { i.value = ''; i.focus(); } haptic(60);
 }
-
-/* ---------- sharing, clipboard sync, downloads ---------- */
-let lastClip = load('lastClip', '');
-function pushPhoneClip() {
-  if (!NATIVE || !S.clipSync || !st.on) return;
-  nat('clipboardRead').then(r => { const t = r.text || ''; if (t && t !== lastClip && t.length < 100000) { lastClip = t; save('lastClip', t); send({ t: 'clip', op: 'set', s: t, quiet: true }); } }).catch(() => {});
-}
-window.addEventListener('focus', () => setTimeout(pushPhoneClip, 350));
-function dl(url, name) {
-  nat('download', { url, name }).then(() => toast('بينزل — هتلاقيه في Downloads')).catch(() => { const a = document.createElement('a'); a.href = url; a.download = name || ''; document.body.appendChild(a); a.click(); a.remove(); });
-}
-const isUrl = t => /^https?:\/\/\S+$/i.test((t || '').trim());
-function processShared() {
-  if (!NATIVE) return;
-  nat('getShared').then(r => {
-    if (r.text) {
-      if (!st.on) { toast('اتصل بالكمبيوتر الأول وشارك تاني'); return; }
-      const t = r.text.trim(), m = /https?:\/\/\S+/i.exec(t);
-      if (isUrl(t) || (m && t.length < 400)) { send({ t: 'open', url: (m || [t])[0] }); toast('اللينك اتفتح على الكمبيوتر'); }
-      else { send({ t: 'clip', op: 'set', s: t, quiet: true }); toast('النص اتنسخ على الكمبيوتر'); }
-      haptic(30);
-    }
-    if (r.files > 0) {
-      if (!st.on) { toast('اتصل بالكمبيوتر الأول — الملفات مستنية'); return; }
-      toast(`بيبعت ${r.files} ملف للكمبيوتر...`);
-      nat('uploadShared', { base: `http://${st.pc.ip}:${st.pc.port || PORT}`, sid: st.sid }).then(x => { toast(`اتبعت ${x.sent} ملف — في Downloads / Aswany Remote`); haptic(30); }).catch(() => toast('فشل إرسال الملفات'));
-    }
-  }).catch(() => {});
-}
-window.addEventListener('aswanyShare', processShared);
-function onPush(t) {
-  if (isUrl(t)) {
-    sheet(`<h2>لينك من الكمبيوتر</h2><p style="direction:ltr;text-align:left;word-break:break-all">${esc(t)}</p><div class="acts"><button class="btn alt" id="puC">انسخ</button><button class="btn" id="puO">افتح</button></div>`, el => {
-      tap($('#puO', el), () => { openUrl(t.trim()); closeSheet(); }); tap($('#puC', el), () => { copyText(t.trim()); closeSheet(); });
-    });
-  } else { lastClip = t; save('lastClip', t); copyText(t); }
-  haptic(30);
-}
 function permSheet() {
   sheet(`<h2>الماك مش سامح بالتحكم</h2><p>الاتصال شغال، بس الماك مانع البرنامج يحرّك الماوس ويكتب.</p>
     <p>على الماك: System Settings ← Privacy &amp; Security ← <b>Accessibility</b> وفعّل Aswany Remote.</p>
     <p>لو لقيته متفعّل ومع ذلك مش شغال (بيحصل بعد التحديث): حدّده ودوس <b>−</b> عشان تمسحه، اقفل البرنامج وافتحه تاني، وفعّله من جديد.</p>
     <div class="acts"><button class="btn" id="pmOk">تمام</button></div>`, el => tap($('#pmOk', el), closeSheet));
 }
+
+/* ---------- clipboard sync, share target, downloads ---------- */
+let lastClip = load('lastClip', '');
+function pushPhoneClip() {
+  if (!NATIVE || !S.clipSync || !st.on) return;
+  nat('clipboardRead').then(r => { const t = r.text || ''; if (t && t !== lastClip && t.length < 100000) { lastClip = t; save('lastClip', t); send({ t: 'clip', op: 'set', s: t, quiet: true }); } }).catch(() => {});
+}
+window.addEventListener('focus', () => setTimeout(pushPhoneClip, 350));
+function onClip(s) {
+  if (!s) { toast('الكليببورد على الكمبيوتر فاضي'); return; }
+  lastClip = s; save('lastClip', s); copyText(s);
+}
+function dl(url, name) {
+  toast('بينزّل ' + name + '...');
+  nat('download', { url, name }).then(r => { haptic(25); toast('اتحفظ في Downloads', r && r.uri ? { label: 'افتح', fn: () => nat('openFile', { uri: r.uri, mime: r.mime || '' }).catch(() => toast('مفيش برنامج يفتح الملف ده')) } : null); })
+    .catch(() => { if (NATIVE) { toast('التنزيل فشل'); return; } const a = document.createElement('a'); a.href = url + '&dl=1'; a.download = name || ''; document.body.appendChild(a); a.click(); a.remove(); });
+}
+const urlIn = t => { const m = /https?:\/\/\S+/i.exec(t || ''); return m ? m[0] : ''; };
+function processShared() {
+  if (!NATIVE) return;
+  nat('getShared').then(r => {
+    if (r.text) {
+      if (!st.on) { toast('اتصل بالكمبيوتر الأول وشارك تاني'); return; }
+      const t = r.text.trim(), u = urlIn(t);
+      if (u && t.length < 400) send({ t: 'open', url: u });
+      send({ t: 'chat', s: t });
+      toast(u ? 'اللينك اتفتح على الكمبيوتر واتحط في المشاركة' : 'اتبعت للكمبيوتر'); haptic(30);
+    }
+    if (r.files > 0) {
+      if (!st.on) { toast('اتصل بالكمبيوتر الأول — الملفات مستنية'); return; }
+      toast(`بيبعت ${r.files} ملف للكمبيوتر...`);
+      nat('uploadShared', { base: base(), sid: st.sid }).then(x => { toast(`اتبعت ${x.sent} ملف`); haptic(30); }).catch(() => toast('فشل إرسال الملفات'));
+    }
+  }).catch(() => {});
+}
+window.addEventListener('aswanyShare', processShared);
 
 /* ---------- QR scan ---------- */
 let qrStream = null, qrTimer = 0;
@@ -273,13 +308,13 @@ async function scanQR() {
     stopQR(); haptic(30); st.qk = m[3]; userLeft = false; connect({ ip: m[1], port: +(m[2] || 80) }); toast('بيتصل...');
   }, 220);
 }
-$('#qrBtn').innerHTML = ic('scan-line') + 'امسح QR من شاشة الكمبيوتر';
-tap($('#qrBtn'), scanQR); tap($('#qrClose'), stopQR);
 
 /* ---------- connect screen ---------- */
 $('#logo').innerHTML = ic('mouse-pointer-2');
 $('#rescan').innerHTML = ic('refresh-cw');
-let foundList = [];
+$('#qrBtn').innerHTML = ic('scan-line') + 'امسح QR من شاشة الكمبيوتر';
+tap($('#qrBtn'), scanQR); tap($('#qrClose'), stopQR);
+let foundList = [], userLeft = false;
 async function discover() {
   let list = [];
   try { const r = await nat('discover', { port: PORT, timeout: 1100 }); list = (r.list || []).filter(p => p.app === 'aswany-remote'); } catch (e) {}
@@ -307,12 +342,10 @@ async function scan() {
   $('#scanLabel').textContent = 'بيدوّر على الكمبيوتر...';
   foundList = await discover(); scanning = false;
   renderPcs();
-  // One known PC around: connect straight away.
   const last = load('last', '');
   const auto = foundList.find(p => p.id === last && pcs[p.id] && pcs[p.id].token);
   if (auto && !st.on && !st.want && !userLeft) connect({ ip: auto.ip, port: auto.port, id: auto.id });
 }
-let userLeft = false;
 function renderPcs() {
   const ids = new Set(foundList.map(p => p.id));
   const saved = Object.entries(pcs).filter(([id, p]) => !ids.has(id) && p.token).map(([id, p]) => ({ id, name: p.name, ip: p.ip, port: p.port, off: true }));
@@ -324,33 +357,14 @@ function renderPcs() {
   const wl = NATIVE ? saved.filter(p => pcs[p.id].macs && pcs[p.id].macs.length) : [];
   $('#wolList').innerHTML = wl.map(p => `<button class="ghost" data-id="${esc(p.id)}">${ic('zap')} صحّي «${esc(p.name)}» (Wake on LAN)</button>`).join('') + `<button class="ghost" id="outHelp">${ic('info')} عايز تتحكم من برّه البيت؟</button>`;
   $$('#wolList [data-id]').forEach(b => tap(b, () => { nat('wol', { macs: pcs[b.dataset.id].macs }).then(() => { toast('اتبعتت إشارة التشغيل — هيدوّر تاني بعد شوية'); setTimeout(scan, 15000); setTimeout(scan, 35000); }).catch(() => toast('معرفش يبعت الإشارة')); }));
-  tap($('#outHelp'), () => sheet(`<h2>التحكم من برّه البيت</h2><p>التطبيق بيتصل بالكمبيوتر مباشرة، فعشان يوصله من شبكة تانية محتاج «شبكة خاصة» بين الجهازين. أسهل طريقة مجانية:</p>
-    <p>1. نزّل <b>Tailscale</b> على الكمبيوتر وعلى الموبايل وسجّل بنفس الحساب.<br>2. من Tailscale على الكمبيوتر انسخ عنوانه (بيبدأ بـ 100).<br>3. اكتب العنوان ده هنا في خانة الـ IP ودوس اتصل.</p>
-    <p>الاتصال ساعتها بيبقى مشفّر. أول مرة هيطلب كود الربط عادي.</p><div class="acts"><button class="btn alt" id="ohC">تمام</button><button class="btn" id="ohO">موقع Tailscale</button></div>`, el => { tap($('#ohC', el), closeSheet); tap($('#ohO', el), () => openUrl('https://tailscale.com/download')); }));
+  tap($('#outHelp'), outsideHelp);
+}
+function outsideHelp() {
+  sheet(`<h2>التحكم من برّه البيت</h2><p>التطبيق بيتصل بالكمبيوتر مباشرة، فعشان يوصله من شبكة تانية محتاج «شبكة خاصة» بين الجهازين. أسهل طريقة مجانية:</p>
+    <p>1. نزّل <b>Tailscale</b> على الكمبيوتر وعلى الموبايل وسجّل بنفس الحساب.<br>2. من Tailscale على الكمبيوتر انسخ عنوانه (بيبدأ بـ 100).<br>3. اكتب العنوان ده في خانة الـ IP ودوس اتصل.</p>
+    <p>الاتصال ساعتها بيبقى مشفّر. أول مرة هيطلب كود الربط عادي.</p><div class="acts"><button class="btn alt" id="ohC">تمام</button><button class="btn" id="ohO">موقع Tailscale</button></div>`, el => { tap($('#ohC', el), closeSheet); tap($('#ohO', el), () => openUrl('https://tailscale.com/download')); });
 }
 tap($('#rescan'), scan);
-const DL = {
-  win: { name: 'ويندوز', url: PAGES + 'AswanyRemote-Setup.exe' },
-  mac: { name: 'ماك', url: PAGES + 'AswanyRemote-mac.dmg', cmd: 'curl -fsSL ' + PAGES + 'install-mac.sh | sh' },
-};
-const openUrl = u => nat('openUrl', { url: u }).catch(() => window.open(u, '_blank'));
-const copyText = t => nat('clipboardWrite', { text: t }).catch(() => navigator.clipboard.writeText(t)).then(() => toast('اتنسخ'), () => toast('معرفش ينسخ'));
-$$('#getPc [data-os]').forEach(b => tap(b, () => {
-  const d = DL[b.dataset.os];
-  sheet(`<h2>برنامج ${d.name}</h2><p>البرنامج بيتثبت على الكمبيوتر مش على الموبايل. ابعت اللينك لنفسك (واتساب أو إيميل) وافتحه من الكمبيوتر.</p>
-    <div class="row" style="flex-direction:column">
-      <button class="btn block" id="dShare">${ic('send')}ابعت اللينك للكمبيوتر</button>
-      <button class="btn alt block" id="dCopy">${ic('copy')}انسخ اللينك</button>
-      ${d.cmd ? `<button class="btn alt block" id="dCmd">${ic('copy')}انسخ أمر التثبيت (Terminal)</button>` : ''}
-      <button class="btn alt block" id="dOpen">${ic('link')}افتح صفحة التحميل</button>
-    </div>
-    <p class="note" style="color:var(--mut);font-size:12px;margin-top:10px;direction:ltr;text-align:left;word-break:break-all">${esc(d.url)}</p>`, el => {
-    tap($('#dShare', el), () => nat('share', { text: 'Aswany Remote — ' + d.name + ': ' + d.url, title: 'ابعت لينك البرنامج' }).catch(() => navigator.share ? navigator.share({ text: d.url }) : copyText(d.url)));
-    tap($('#dCopy', el), () => copyText(d.url));
-    if (d.cmd) tap($('#dCmd', el), () => copyText(d.cmd));
-    tap($('#dOpen', el), () => openUrl(PAGES));
-  });
-}));
 $('#manual').addEventListener('submit', e => {
   e.preventDefault();
   const v = $('#ipIn').value.trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
@@ -358,76 +372,197 @@ $('#manual').addEventListener('submit', e => {
   if (!m) { toast('اكتب الـ IP زي ما هو ظاهر على الكمبيوتر'); return; }
   userLeft = false; connect({ ip: m[1], port: +(m[2] || PORT) }); toast('بيتصل...');
 });
+const DLS = {
+  win: { name: 'ويندوز', url: PAGES + 'AswanyRemote-Setup.exe' },
+  mac: { name: 'ماك', url: PAGES + 'AswanyRemote-mac.dmg', cmd: 'curl -fsSL ' + PAGES + 'install-mac.sh | sh' },
+};
+$$('#getPc [data-os]').forEach(b => tap(b, () => {
+  const d = DLS[b.dataset.os];
+  sheet(`<h2>برنامج ${d.name}</h2><p>البرنامج بيتثبت على الكمبيوتر مش على الموبايل. ابعت اللينك لنفسك (واتساب أو إيميل) وافتحه من الكمبيوتر.</p>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn block" id="dShare">${ic('send')}ابعت اللينك للكمبيوتر</button>
+      <button class="btn alt block" id="dCopy">${ic('copy')}انسخ اللينك</button>
+      ${d.cmd ? `<button class="btn alt block" id="dCmd">${ic('copy')}انسخ أمر التثبيت (Terminal)</button>` : ''}
+      <button class="btn alt block" id="dOpen">${ic('link')}افتح صفحة التحميل</button>
+    </div>
+    <p class="note" style="direction:ltr;text-align:left;word-break:break-all">${esc(d.url)}</p>`, el => {
+    tap($('#dShare', el), () => nat('share', { text: 'Aswany Remote — ' + d.name + ': ' + d.url, title: 'ابعت لينك البرنامج' }).catch(() => navigator.share ? navigator.share({ text: d.url }) : copyText(d.url)));
+    tap($('#dCopy', el), () => copyText(d.url));
+    if (d.cmd) tap($('#dCmd', el), () => copyText(d.cmd));
+    tap($('#dOpen', el), () => openUrl(PAGES));
+  });
+}));
 function showConnect() {
-  $('#main').classList.add('hidden'); $('#connect').classList.remove('hidden'); closeKb();
-  if (WEB) { $('#scanLabel').textContent = 'مش متصل'; $('#pcList').innerHTML = `<button class="btn block" id="webRe">اتصل تاني</button>`; tap($('#webRe'), webConnect); $('#manual').classList.add('hidden'); $('#rescan').classList.add('hidden'); }
+  closeAll(); closeKb();
+  $('#main').classList.add('hidden'); $('#connect').classList.remove('hidden');
+  if (WEB) { $('#scanLabel').textContent = 'مش متصل'; $('#pcList').innerHTML = `<button class="btn block" id="webRe">اتصل تاني</button>`; tap($('#webRe'), webConnect); ['#manual', '#rescan', '#qrBtn', '#wolList', '#getPc'].forEach(s => $(s).classList.add('hidden')); }
   else { renderPcs(); scan(); }
-}
-function showMain() {
-  $('#connect').classList.add('hidden'); $('#main').classList.remove('hidden');
-  $('#pcName').textContent = st.hi.name;
-  showTab(curTab || 'mouse');
 }
 function webConnect() {
   const m = /[#&]k=([0-9a-f]+)/.exec(location.hash); if (m) { st.qk = m[1]; history.replaceState(null, '', location.pathname); }
   connect({ ip: location.hostname, port: +(location.port || 80) });
 }
 
-/* ---------- tabs ---------- */
-const TABS = [['mouse', 'ماوس', 'mouse-pointer-2'], ['deck', 'اختصارات', 'layout-grid'], ['media', 'ميديا', 'play'], ['screen', 'الشاشة', 'monitor'], ['more', 'المزيد', 'ellipsis']];
-let curTab = '';
-$('#nav').innerHTML = TABS.map(t => `<button data-t="${t[0]}">${ic(t[2])}<span>${t[1]}</span></button>`).join('');
-$$('#nav button').forEach(b => tap(b, () => { showTab(b.dataset.t); haptic(8); }));
-function showTab(t) {
-  if (t !== 'mouse') closeKb();
-  curTab = t;
-  TABS.forEach(x => $('#tab-' + x[0]).classList.toggle('hidden', x[0] !== t));
-  $$('#nav button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-  if (t === 'deck') renderDeck();
-  if (t === 'media') renderMedia();
-  if (t === 'more') renderMore();
-  screenActive(t === 'screen');
-  statsLoop();
+/* ---------- main frame ---------- */
+$('#goScreen').innerHTML = ic('monitor'); $('#goChat').insertAdjacentHTML('afterbegin', ic('messages-square')); $('#goSettings').innerHTML = ic('settings');
+$$('.page .back').forEach(b => { b.innerHTML = ic('arrow-right'); tap(b, () => history.back()); });
+let curPanel = '', curPage = '';
+function showMain() {
+  $('#connect').classList.add('hidden'); $('#main').classList.remove('hidden');
+  $('#pcName').textContent = st.hi.name;
+  renderDock(); renderSmart(); renderCtx(); padHint();
 }
+const DOCK = [['kb', 'كيبورد', 'keyboard'], ['media', 'ميديا', 'disc-3'], ['deck', 'اختصارات', 'layout-grid'], ['apps', 'البرامج', 'app-window'], ['power', 'الجهاز', 'power'], ['air', 'هوائي', 'wand-sparkles']];
+function renderDock() {
+  $('#dock').innerHTML = DOCK.map(d => `<button data-d="${d[0]}" class="${curPanel === d[0] || (d[0] === 'air' && S.air) ? 'on' : ''}">${ic(d[2])}<span>${d[1]}</span></button>`).join('');
+  $$('#dock button').forEach(b => tap(b, () => {
+    haptic(8);
+    const d = b.dataset.d;
+    if (d === 'kb') openKb();
+    else if (d === 'air') toggleAir();
+    else if (curPanel === d) closePanel();
+    else openPanel(d);
+  }));
+}
+function panelClosed() { curPanel = ''; $('#panel').classList.add('hidden'); $('#panel').classList.remove('full'); $('#panelBody').innerHTML = ''; renderDock(); statsLoop(); presenterStop(); }
+function openPanel(name) {
+  const was = curPanel;
+  curPanel = name; $('#panel').classList.remove('hidden', 'full');
+  if (!was) pushLayer(panelClosed);
+  renderDock(); drawPanel(); statsLoop();
+}
+function closePanel() { if (!curPanel) return; panelClosed(); popLayer(panelClosed); }
+function drawPanel() {
+  const b = $('#panelBody'); b.scrollTop = 0;
+  if (curPanel === 'media') renderMediaPanel(b);
+  else if (curPanel === 'deck') renderDeck(b);
+  else if (curPanel === 'apps') renderAppsPanel(b);
+  else if (curPanel === 'power') renderPowerPanel(b);
+}
+// drag the handle: up = taller, down = smaller / close
+(function () {
+  let y0 = null;
+  $('#grab').addEventListener('touchstart', e => { y0 = e.touches[0].clientY; }, { passive: true });
+  $('#grab').addEventListener('touchend', e => {
+    if (y0 === null) return; const dy = e.changedTouches[0].clientY - y0; y0 = null;
+    const p = $('#panel');
+    if (dy < -30) p.classList.add('full');
+    else if (dy > 30) { if (p.classList.contains('full')) p.classList.remove('full'); else closePanel(); }
+  });
+  tap($('#grab'), () => $('#panel').classList.toggle('full'));
+})();
+function pageClosed(id) { return () => { $('#pg-' + id).classList.add('hidden'); if (curPage === id) curPage = ''; if (id === 'screen') screenActive(false); }; }
+const pageCloser = {};
+function openPage(id) {
+  if (curPage === id) return;
+  closeKb();
+  curPage = id; $('#pg-' + id).classList.remove('hidden');
+  pageCloser[id] = pageClosed(id); pushLayer(pageCloser[id]);
+  if (id === 'screen') screenActive(true);
+  if (id === 'chat') openChat();
+  if (id === 'settings') renderSettings();
+}
+function closeAll() {
+  while (layers.length) { const f = layers.pop(); f(true); }
+  closeSheet();
+}
+tap($('#goScreen'), () => openPage('screen'));
+tap($('#goChat'), () => openPage('chat'));
+tap($('#goSettings'), () => openPage('settings'));
+tap($('#pcBtn'), () => openPage('settings'));
+
+/* ---------- context: header line + smart strip ---------- */
+const prettyApp = e => { e = (e || '').replace(/\.exe$/i, ''); return e ? e.charAt(0).toUpperCase() + e.slice(1) : ''; };
 function setApp(exe, title) {
   st.exe = exe || ''; st.title = title || '';
-  $('#appChip').textContent = st.title || st.exe || '';
-  if (curTab === 'deck' && S.deckAuto) renderDeck();
+  renderCtx(); renderSmart();
+  if (curPanel === 'deck' && S.deckAuto) drawPanel();
 }
-tap($('#pill'), () => showTab('more'));
+const mediaLive = () => media.st === 'playing' || media.st === 'paused';
+function renderCtx() {
+  const el = $('#ctx'); if (!el) return;
+  if (media.st === 'playing' && media.title) el.innerHTML = `<span class="eq"><i></i><i></i><i></i></span>${esc(media.title)}${media.artist ? ' — ' + esc(media.artist) : ''}`;
+  else if (media.st === 'playing') el.innerHTML = `<span class="eq"><i></i><i></i><i></i></span>${esc(prettyApp(st.exe))} · شغال`;
+  else el.textContent = [prettyApp(st.exe), st.title && st.title !== st.exe ? st.title : ''].filter(Boolean).join(' · ').slice(0, 80);
+}
+function curDeck() { return deckById(S.deckAuto ? matchDeck(st.exe, st.title) : S.deck); }
+function renderSmart() {
+  const el = $('#smart'); if (!el || !st.on) return;
+  const d = curDeck();
+  let label, color, items;
+  if (d.id === 'general' && mediaLive()) {
+    label = media.app || 'ميديا'; color = 'var(--acc)';
+    items = [{ i: 'skip-back', f: () => mc('prev') }, { i: media.st === 'playing' ? 'pause' : 'play', f: togglePlay }, { i: 'skip-forward', f: () => mc('next') }, { i: media.muted ? 'volume-x' : 'volume-2', f: () => mc('mute') }];
+  } else {
+    label = d.name; color = d.color;
+    items = (d.smart || []).map(n => d.btns.find(b => b.n === n)).filter(Boolean).map(b => ({ i: b.i === 'playpause' && mediaLive() ? (media.st === 'playing' ? 'pause' : 'play') : b.i, f: () => keys(b.k, 0, b.m), n: b.n }));
+  }
+  el.innerHTML = `<span class="sm lbl"><i style="background:${color}"></i>${esc(label)}</span><div class="smg">${items.map((x, k) => `<button class="sm" data-k="${k}" aria-label="${esc(x.n || '')}">${ic(x.i)}</button>`).join('')}</div>`;
+  $$('#smart .smg .sm').forEach(b => tap(b, () => { items[+b.dataset.k].f(); flash(b); }));
+}
+function flash(b) { haptic(10); b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 140); }
 
 /* ---------- touchpad ---------- */
+let mx = 0, my = 0, sx = 0, sy = 0, raf = 0, padHeld = false;
+function flushMove() {
+  raf = 0;
+  if (mx || my) { send({ t: 'm', x: +mx.toFixed(2), y: +my.toFixed(2) }); mx = my = 0; }
+  if (sx || sy) { send({ t: 's', x: +sx.toFixed(1), y: +sy.toFixed(1) }); sx = sy = 0; }
+}
+const queue = () => { if (!raf) raf = requestAnimationFrame(flushMove); };
+function scrollBy(dx, dy) { const k = 3 * S.scroll * (S.natural ? 1 : -1); sx += -dx * k; sy += dy * k; queue(); }
+function padHint() {
+  $('#padHint').innerHTML = S.air ? `${ic('wand-sparkles')}امسك هنا وحرّك الموبايل<small>شيل صباعك عشان يقف · لمسة = كليك</small>`
+    : `${ic('mouse-pointer-2')}حرّك صباعك هنا<small>لمسة = كليك · صباعين = كليك يمين وسكرول<br>3 صوابع = تبديل البرامج · صباعين دبل تاب = تشغيل/إيقاف</small>`;
+  $('#padHint').classList.remove('gone');
+  $('#airHud').classList.toggle('hidden', !S.air);
+  $('#airHud').innerHTML = `<b>الماوس الهوائي شغال</b> · زرار الصوت + كليك · − كليك يمين`;
+  $('#pad').classList.toggle('air', !!S.air);
+  $('#mbtns').classList.toggle('hidden', !S.buttons);
+  $('#padWrap').style.direction = S.lefty ? 'rtl' : 'ltr';
+  $('#mbtns').style.direction = S.lefty ? 'rtl' : 'ltr';
+  $('#mbtns .mid').innerHTML = ic('mouse');
+}
+// finger trail: a few fading dots, drawn only while there is something to draw
+const trail = { pts: [], raf: 0, cv: $('#trail') };
+function trailAdd(x, y) {
+  const r = $('#pad').getBoundingClientRect();
+  trail.pts.push({ x: x - r.left, y: y - r.top, t: performance.now() });
+  if (trail.pts.length > 40) trail.pts.shift();
+  if (!trail.raf) trail.raf = requestAnimationFrame(trailDraw);
+}
+function trailDraw() {
+  const cv = trail.cv, dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, h);
+  const now = performance.now(), col = getComputedStyle(document.documentElement).getPropertyValue('--acc').trim() || '#c4554e';
+  trail.pts = trail.pts.filter(p => now - p.t < 420);
+  trail.pts.forEach(p => { const a = 1 - (now - p.t) / 420; c.globalAlpha = a * .5; c.fillStyle = col; c.beginPath(); c.arc(p.x, p.y, 4 + a * 10, 0, 7); c.fill(); });
+  trail.raf = trail.pts.length ? requestAnimationFrame(trailDraw) : 0;
+}
 (function initPad() {
   const pad = $('#pad');
   let last = null, total = 0, moved = false, t0 = 0, maxN = 0, mode = '', dragging = false, lockDrag = false, lastTap = 0, armDrag = false, lp = 0;
-  let pinch0 = 0, pinchAcc = 0, sw = { x: 0, y: 0, alt: false, done: false }, lastT = 0, vy = 0, vx = 0, inert = 0;
-  let mx = 0, my = 0, sx = 0, sy = 0, raf = 0;
-  window.__padTouch = false;
+  let pinch0 = 0, pinchAcc = 0, sw = { x: 0, y: 0, mod: '', done: false }, lastT = 0, vy = 0, vx = 0, inert = 0, two = { t: 0, timer: 0 };
   const cent = ts => { let x = 0, y = 0; for (const t of ts) { x += t.clientX; y += t.clientY; } return { x: x / ts.length, y: y / ts.length }; };
   const dist = ts => ts.length < 2 ? 0 : Math.hypot(ts[0].clientX - ts[1].clientX, ts[0].clientY - ts[1].clientY);
-  function flush() {
-    raf = 0;
-    if (mx || my) { send({ t: 'm', x: +mx.toFixed(2), y: +my.toFixed(2) }); mx = my = 0; }
-    if (sx || sy) { send({ t: 's', x: +sx.toFixed(1), y: +sy.toFixed(1) }); sx = sy = 0; }
-  }
-  const queue = () => { if (!raf) raf = requestAnimationFrame(flush); };
-  function scrollBy(dx, dy) { const k = 3 * S.scroll * (S.natural ? 1 : -1); sx += -dx * k; sy += dy * k; queue(); }
-  window.__scrollBy = scrollBy;
   function ripple(x, y) { const r = pad.getBoundingClientRect(), d = document.createElement('div'); d.className = 'ripple'; d.style.left = (x - r.left) + 'px'; d.style.top = (y - r.top) + 'px'; pad.appendChild(d); setTimeout(() => d.remove(), 360); }
-  function setDrag(on) { pad.classList.toggle('drag', on); }
+  const setDrag = on => pad.classList.toggle('drag', on);
+  const btnL = () => S.lefty ? 1 : 0, btnR = () => S.lefty ? 0 : 1;
 
   pad.addEventListener('touchstart', e => {
     e.preventDefault(); cancelAnimationFrame(inert); inert = 0;
     const ts = e.targetTouches, now = performance.now();
     if (ts.length === 1) {
-      t0 = now; moved = false; total = 0; maxN = 1; mode = ''; pinchAcc = 0; sw = { x: 0, y: 0, alt: false, done: false };
+      t0 = now; moved = false; total = 0; maxN = 1; mode = ''; pinchAcc = 0; sw = { x: 0, y: 0, mod: '', done: false };
       armDrag = now - lastTap < 280;
       clearTimeout(lp);
-      lp = setTimeout(() => { if (!moved && maxN === 1 && !dragging && !lockDrag) { lockDrag = true; send({ t: 'b', b: 0, d: 1 }); setDrag(true); haptic(35); toast('سحب مقفول — المس مرة عشان تفلت'); } }, 520);
+      if (!S.air) lp = setTimeout(() => { if (!moved && maxN === 1 && !dragging && !lockDrag) { lockDrag = true; send({ t: 'b', b: btnL(), d: 1 }); setDrag(true); haptic(35); toast('سحب مقفول — المس مرة عشان تفلت'); } }, 520);
       $('#padHint').classList.add('gone');
+      padHeld = true; if (S.air) pad.classList.add('on');
     } else clearTimeout(lp);
     maxN = Math.max(maxN, ts.length);
-    last = cent(ts); pinch0 = dist(ts); lastT = now; window.__padTouch = true;
+    last = cent(ts); pinch0 = dist(ts); lastT = now;
   }, { passive: false });
 
   pad.addEventListener('touchmove', e => {
@@ -438,11 +573,12 @@ tap($('#pill'), () => showTab('more'));
     total += Math.hypot(dx, dy);
     if (!moved && (total > 7 || (ts.length === 2 && Math.abs(dist(ts) - pinch0) > 14))) {
       moved = true; clearTimeout(lp);
-      if (armDrag && ts.length === 1 && !lockDrag) { dragging = true; send({ t: 'b', b: 0, d: 1 }); setDrag(true); }
+      if (armDrag && ts.length === 1 && !lockDrag && !S.air) { dragging = true; send({ t: 'b', b: btnL(), d: 1 }); setDrag(true); }
     }
     if (!moved) return;
     if (ts.length === 1) {
-      if (S.air) return; // in air-mouse mode the phone's motion moves the pointer
+      if (S.air) return; // in air mode the phone's motion moves the pointer
+      trailAdd(c.x, c.y);
       const sp = Math.hypot(dx, dy) / dt;
       const g = S.speed * (S.accel ? 1 + Math.min(sp, 3) * 0.9 : 1.4);
       mx += dx * g; my += dy * g; queue();
@@ -458,9 +594,9 @@ tap($('#pill'), () => showTab('more'));
       }
     } else if (ts.length >= 3) {
       sw.x += dx; sw.y += dy;
-      if (!sw.alt && !sw.done && Math.abs(sw.x) > 45 && Math.abs(sw.x) > Math.abs(sw.y) * 1.3) { sw.alt = isMac() ? 'cmd' : 'alt'; send({ t: 'kd', k: [sw.alt] }); keys(sw.x > 0 ? ['tab'] : ['shift', 'tab']); sw.x = 0; haptic(); }
-      else if (sw.alt && Math.abs(sw.x) > 70) { keys(sw.x > 0 ? ['tab'] : ['shift', 'tab']); sw.x = 0; haptic(); }
-      else if (!sw.alt && !sw.done && Math.abs(sw.y) > 60 && Math.abs(sw.y) > Math.abs(sw.x) * 1.3) { sw.done = true; keys(sw.y < 0 ? ['win', 'tab'] : ['win', 'd']); haptic(); }
+      if (!sw.mod && !sw.done && Math.abs(sw.x) > 45 && Math.abs(sw.x) > Math.abs(sw.y) * 1.3) { sw.mod = isMac() ? 'cmd' : 'alt'; send({ t: 'kd', k: [sw.mod] }); send({ t: 'k', k: sw.x > 0 ? ['tab'] : ['shift', 'tab'] }); sw.x = 0; haptic(); }
+      else if (sw.mod && Math.abs(sw.x) > 70) { send({ t: 'k', k: sw.x > 0 ? ['tab'] : ['shift', 'tab'] }); sw.x = 0; haptic(); }
+      else if (!sw.mod && !sw.done && Math.abs(sw.y) > 60 && Math.abs(sw.y) > Math.abs(sw.x) * 1.3) { sw.done = true; keys(sw.y < 0 ? ['win', 'tab'] : ['win', 'd']); haptic(); }
     }
   }, { passive: false });
 
@@ -468,15 +604,19 @@ tap($('#pill'), () => showTab('more'));
     e.preventDefault();
     const ts = e.targetTouches, now = performance.now();
     if (ts.length) { last = cent(ts); pinch0 = dist(ts); lastT = now; return; }
-    clearTimeout(lp); window.__padTouch = false; last = null;
-    if (sw.alt) send({ t: 'ku', k: [sw.alt] });
-    if (dragging) { dragging = false; send({ t: 'b', b: 0, d: 0 }); setDrag(false); }
+    clearTimeout(lp); last = null; padHeld = false; pad.classList.remove('on');
+    if (sw.mod) send({ t: 'ku', k: [sw.mod] });
+    if (dragging) { dragging = false; send({ t: 'b', b: btnL(), d: 0 }); setDrag(false); }
     else if (!moved && now - t0 < 320) {
       const t = e.changedTouches[0];
-      if (lockDrag) { lockDrag = false; send({ t: 'b', b: 0, d: 0 }); setDrag(false); }
-      else if (maxN === 1) { send({ t: 'c', b: 0, n: 1 }); lastTap = now; ripple(t.clientX, t.clientY); }
-      else if (maxN === 2) { send({ t: 'c', b: 1, n: 1 }); ripple(t.clientX, t.clientY); }
-      else { send({ t: 'c', b: 2, n: 1 }); }
+      if (lockDrag) { lockDrag = false; send({ t: 'b', b: btnL(), d: 0 }); setDrag(false); }
+      else if (maxN === 1) { send({ t: 'c', b: btnL(), n: 1 }); lastTap = now; ripple(t.clientX, t.clientY); }
+      else if (maxN === 2) {
+        // two-finger tap = right click; two quick two-finger taps = play/pause
+        if (now - two.t < 380) { clearTimeout(two.timer); two.t = 0; togglePlay(); toast(media.st === 'playing' ? 'إيقاف' : 'تشغيل'); }
+        else { two.t = now; const x = t.clientX, y = t.clientY; two.timer = setTimeout(() => { send({ t: 'c', b: btnR(), n: 1 }); ripple(x, y); }, 260); }
+      }
+      else send({ t: 'c', b: 2, n: 1 });
       haptic(10);
     } else if (mode === 'scroll' && (Math.abs(vy) > 0.25 || Math.abs(vx) > 0.25)) {
       let ivx = vx * 16, ivy = vy * 16;
@@ -488,43 +628,55 @@ tap($('#pill'), () => showTab('more'));
   pad.addEventListener('touchend', end, { passive: false });
   pad.addEventListener('touchcancel', end, { passive: false });
 
-  // Right-edge strip: one finger scroll.
   const strip = $('#strip'); let sy0 = null;
   strip.addEventListener('touchstart', e => { e.preventDefault(); sy0 = e.targetTouches[0].clientY; }, { passive: false });
   strip.addEventListener('touchmove', e => { e.preventDefault(); const y = e.targetTouches[0].clientY; scrollBy(0, (y - sy0) * 1.4); sy0 = y; }, { passive: false });
 
-  // Mouse buttons: hold them like real buttons (drag with the other hand on the pad).
   $$('#mbtns button').forEach(b => {
-    const n = +b.dataset.b;
-    b.addEventListener('touchstart', e => { e.preventDefault(); b.classList.add('down'); send({ t: 'b', b: n, d: 1 }); haptic(10); }, { passive: false });
-    const up = e => { e.preventDefault(); b.classList.remove('down'); send({ t: 'b', b: n, d: 0 }); };
+    const n = () => { const x = +b.dataset.b; return S.lefty && x !== 2 ? 1 - x : x; };
+    b.addEventListener('touchstart', e => { e.preventDefault(); b.classList.add('down'); send({ t: 'b', b: n(), d: 1 }); haptic(10); }, { passive: false });
+    const up = e => { e.preventDefault(); b.classList.remove('down'); send({ t: 'b', b: n(), d: 0 }); };
     b.addEventListener('touchend', up, { passive: false }); b.addEventListener('touchcancel', up, { passive: false });
   });
-  $('#mbtns .mid').innerHTML = ic('mouse');
-
-  // Air mouse: wave the phone, hold a finger on the pad to move.
-  window.addEventListener('devicemotion', e => {
-    if (!S.air || !st.on || curTab !== 'mouse' || !window.__padTouch || !e.rotationRate) return;
-    const dt = (e.interval || 16) / 1000, k = 26 * S.speed;
-    const ax = e.rotationRate.alpha || 0, bx = e.rotationRate.beta || 0;
-    if (Math.abs(ax) < 1.2 && Math.abs(bx) < 1.2) return;
-    mx += -ax * dt * k; my += -bx * dt * k; queue();
-  });
 })();
-function renderTools() {
-  $('#mbtns').classList.toggle('hidden', !S.buttons);
-  $('#mtools').innerHTML = `<button class="tool" id="tKb">${ic('keyboard')}كيبورد</button><button class="tool ${S.air ? 'on' : ''}" id="tAir">${ic('wand-sparkles')}ماوس هوائي</button><button class="tool" id="tPaste">${ic('clipboard-paste')}لصق</button>`;
-  tap($('#tKb'), openKb);
-  tap($('#tAir'), () => { S.air = !S.air; saveS(); $('#pad').classList.toggle('air', S.air); renderTools(); toast(S.air ? 'حط صباعك على اللوحة وحرّك الموبايل في الهوا' : 'الماوس الهوائي اتقفل'); });
-  tap($('#tPaste'), pasteFromPhone);
-  $('#pad').classList.toggle('air', !!S.air);
+
+/* ---------- air mouse ----------
+   Turning the phone left/right moves the pointer left/right whatever way it is held: we take the
+   rotation around the direction of gravity (yaw). Tilting the top up/down is the rotation around the
+   horizontal axis across the phone (pitch). Moves only while a finger holds the pad. */
+const air = { yaw: 0, pitch: 0 };
+function toggleAir() {
+  S.air = !S.air;
+  if (S.air && typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) DeviceMotionEvent.requestPermission().catch(() => {});
+  padHint(); renderDock();
+  toast(S.air ? 'امسك لوحة اللمس وحرّك الموبايل' : 'الماوس الهوائي اتقفل');
 }
-async function pasteFromPhone() {
-  let t = '';
-  try { t = (await nat('clipboardRead')).text || ''; } catch (e) { try { t = await navigator.clipboard.readText(); } catch (e2) {} }
-  if (!t) { toast('مفيش نص منسوخ على الموبايل'); return; }
-  send({ t: 'clip', op: 'set', s: t, paste: true });
-}
+window.addEventListener('devicemotion', e => {
+  if (!S.air || !st.on || !padHeld) return;
+  const rr = e.rotationRate, g = e.accelerationIncludingGravity;
+  if (!rr || !g || g.x == null) return;
+  const gn = Math.hypot(g.x, g.y, g.z) || 1, gx = g.x / gn, gy = g.y / gn, gz = g.z / gn;
+  const wx = rr.beta || 0, wy = rr.gamma || 0, wz = rr.alpha || 0; // deg/s around the device's x, y, z
+  const yaw = wx * gx + wy * gy + wz * gz;
+  const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  const p = ang === 90 ? [1, 0, 0] : (ang === 270 || ang === -90) ? [-1, 0, 0] : ang === 180 ? [0, -1, 0] : [0, 1, 0];
+  let hx = p[1] * gz - p[2] * gy, hy = p[2] * gx - p[0] * gz, hz = p[0] * gy - p[1] * gx; const hn = Math.hypot(hx, hy, hz) || 1;
+  const pitch = (wx * hx + wy * hy + wz * hz) / hn;
+  air.yaw = air.yaw * 0.45 + yaw * 0.55; air.pitch = air.pitch * 0.45 + pitch * 0.55;
+  const dt = Math.min((e.interval > 1 ? e.interval / 1000 : e.interval) || 0.016, 0.05);
+  const dz = 1.5, gain = v => { const a = Math.abs(v); if (a < dz) return 0; const s = a - dz; return Math.sign(v) * s * (0.55 + Math.min(s / 70, 1.8)); };
+  const k = 15 * S.speed * (S.airFlip ? -1 : 1);
+  mx += -gain(air.yaw) * dt * k; my += -gain(air.pitch) * dt * k; queue();
+});
+
+/* ---------- phone volume buttons ---------- */
+let volStep = 0;
+window.addEventListener('aswanyVolKey', e => {
+  if (!st.on) return; const up = e.dir > 0;
+  if (S.air) { send({ t: 'c', b: up ? (S.lefty ? 1 : 0) : (S.lefty ? 0 : 1), n: 1 }); haptic(15); return; }
+  if (curPanel === 'media' && mediaSeg === 'show') { keys([up ? 'right' : 'left']); return; }
+  setVolume((media.vol >= 0 ? media.vol : 50) + (up ? 4 : -4), true);
+});
 
 /* ---------- keyboard ---------- */
 const kb = $('#kb'), SENT = '​​​​';
@@ -538,7 +690,7 @@ function charKey(ch) {
   return null;
 }
 function resetKb() { kb.value = SENT; kbPrev = SENT; try { kb.setSelectionRange(SENT.length, SENT.length); } catch (e) {} }
-function activeMods() { return ['ctrl', 'alt', 'shift', 'win'].filter(m => mods[m]); }
+const activeMods = () => ['ctrl', 'alt', 'shift', 'win'].filter(m => mods[m]);
 function clearMods() { mods = {}; drawKbar(); }
 kb.addEventListener('input', e => {
   const v = kb.value; let p = 0; const max = Math.min(v.length, kbPrev.length);
@@ -564,69 +716,87 @@ function drawKbar() {
     ${fRow ? `<div class="krow">${Array.from({ length: 12 }, (_, i) => K('F' + (i + 1), 'f' + (i + 1))).join('')}</div>` : ''}`;
   showTyped(typed);
   $$('#kbar button').forEach(b => {
-    // Keep the phone keyboard open: never let these buttons steal focus.
     b.addEventListener('mousedown', e => e.preventDefault());
     b.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
-    b.addEventListener('touchend', e => {
-      e.preventDefault(); haptic(8);
+    const act = () => {
+      haptic(8);
       if (b.dataset.m) { mods[b.dataset.m] = !mods[b.dataset.m]; drawKbar(); }
       else if (b.dataset.f) { fRow = !fRow; drawKbar(); }
       else if (b.dataset.x) closeKb();
       else { keys(activeMods().concat(b.dataset.k)); if (activeMods().length) clearMods(); }
-    }, { passive: false });
+    };
+    b.addEventListener('touchend', e => { e.preventDefault(); act(); }, { passive: false });
+    b.addEventListener('click', e => { if (e.detail) act(); });
   });
   placeKbar();
 }
 function placeKbar() {
   const vv = window.visualViewport; if (!vv) return;
-  $('#kbar').style.bottom = Math.max(0, window.innerHeight - vv.height - vv.offsetTop) + 'px';
-  $('#main').style.paddingBottom = kbOpen ? (window.innerHeight - vv.height - vv.offsetTop + $('#kbar').offsetHeight) + 'px' : '';
+  const off = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+  $('#kbar').style.bottom = off + 'px';
+  const pad = kbOpen ? off + $('#kbar').offsetHeight : 0;
+  ['#main', '#pg-screen'].forEach(s => { $(s).style.paddingBottom = pad ? pad + 'px' : ''; });
 }
 if (window.visualViewport) { visualViewport.addEventListener('resize', placeKbar); visualViewport.addEventListener('scroll', placeKbar); }
-function openKb() { kbOpen = true; typed = ''; $('#kbar').classList.remove('hidden'); $('#nav').classList.add('hidden'); drawKbar(); kb.style.pointerEvents = 'auto'; resetKb(); kb.focus(); setTimeout(placeKbar, 350); }
-function closeKb() { if (!kbOpen) return; kbOpen = false; kb.blur(); kb.style.pointerEvents = 'none'; $('#kbar').classList.add('hidden'); $('#nav').classList.remove('hidden'); mods = {}; $('#main').style.paddingBottom = ''; }
+function openKb() { if (curPanel) closePanel(); kbOpen = true; typed = ''; $('#kbar').classList.remove('hidden'); $('#dock').classList.add('hidden'); drawKbar(); kb.style.pointerEvents = 'auto'; resetKb(); kb.focus(); setTimeout(placeKbar, 350); }
+function closeKb() { if (!kbOpen) return; kbOpen = false; kb.blur(); kb.style.pointerEvents = 'none'; $('#kbar').classList.add('hidden'); $('#dock').classList.remove('hidden'); mods = {}; ['#main', '#pg-screen'].forEach(s => { $(s).style.paddingBottom = ''; }); }
 
-/* ---------- smart deck ---------- */
+/* ---------- shortcut decks ---------- */
 const deckById = id => DECKS.find(d => d.id === id) || DECKS[0];
-function matchDeck(exe, title) { exe = (exe || '').toLowerCase(); title = (title || '').toLowerCase(); return (DECKS.find(d => (d.title || []).some(m => title.includes(m))) || DECKS.find(d => d.match.some(m => exe.includes(m))) || DECKS[0]).id; }
-const comboLabel = (k, m) => mapKeys(k || [], m).map(x => ({ ctrl: isMac() ? '⌃' : 'Ctrl', cmd: '⌘', alt: isMac() ? '⌥' : 'Alt', shift: '⇧', win: 'Win', space: 'Space', enter: '↵', left: '←', right: '→', up: '↑', down: '↓' }[x] || x)).join(' ');
-let jogMode = 0;
-function renderDeck() {
-  const id = S.deckAuto ? matchDeck(st.exe, st.title) : S.deck, d = deckById(id), cus = custom[id] || [];
-  jogMode = Math.min(S.jog[id] || 0, d.jog.length - 1);
-  const el = $('#tab-deck');
-  el.innerHTML = `<div class="chips"><button class="chip ${S.deckAuto ? 'on' : ''}" data-d="auto">${ic('wand-sparkles')}تلقائي</button>${DECKS.map(x => `<button class="chip ${!S.deckAuto && x.id === id ? 'on' : ''}" data-d="${x.id}"><i style="background:${x.color}"></i>${esc(x.name)}</button>`).join('')}</div>
-    <div class="deckhead"><span class="badge" style="background:${d.color}">${esc(d.short)}</span><span><b>${esc(d.name)}</b><small>${S.deckAuto ? 'بيتغير لوحده حسب البرنامج المفتوح على الكمبيوتر' : 'ثابت — اختار «تلقائي» عشان يتغير لوحده'}</small></span></div>
-    <div class="grid">${d.btns.map((b, i) => `<button class="key" data-i="${i}">${esc(b.n)}<small>${esc(comboLabel(b.k, b.m))}</small></button>`).join('')}${cus.map((b, i) => `<button class="key custom" data-c="${i}">${esc(b.n)}<small>${esc(b.steps ? 'ماكرو · ' + b.steps.length : b.k ? comboLabel(b.k) : b.tx ? 'نص' : 'لينك')}</small></button>`).join('')}<button class="key add" id="addBtn">${ic('plus')}زرار جديد</button></div>
-    <div class="jogbox"><div id="jog"><i></i><div id="jogKnob"></div></div><div class="jogmodes">${d.jog.map((j, i) => `<button class="chip ${i === jogMode ? 'on' : ''}" data-j="${i}">${esc(j.n)}</button>`).join('')}</div></div>`;
-  $$('.chips .chip', el).forEach(c => tap(c, () => { if (c.dataset.d === 'auto') S.deckAuto = true; else { S.deckAuto = false; S.deck = c.dataset.d; } saveS(); renderDeck(); }));
-  $$('.key[data-i]', el).forEach(b => tap(b, () => { const x = d.btns[+b.dataset.i]; keys(x.k, 0, x.m); flash(b); }));
-  $$('.key[data-c]', el).forEach(b => {
-    let lpT, held = false;
-    b.addEventListener('touchstart', () => { held = false; lpT = setTimeout(() => { held = true; haptic(30); delCustom(id, +b.dataset.c); }, 600); }, { passive: true });
-    b.addEventListener('touchend', () => clearTimeout(lpT)); b.addEventListener('touchmove', () => clearTimeout(lpT), { passive: true });
-    tap(b, () => { if (held) return; runBtn(cus[+b.dataset.c]); flash(b); });
-  });
-  tap($('#addBtn'), () => addCustom(id));
-  $$('.jogmodes .chip', el).forEach(c => tap(c, () => { S.jog[id] = +c.dataset.j; saveS(); renderDeck(); }));
-  initJog(d);
+function matchDeck(exe, title) {
+  exe = (exe || '').toLowerCase(); title = (title || '').toLowerCase();
+  return (DECKS.find(d => (d.title || []).some(m => title.includes(m))) || DECKS.find(d => d.match.some(m => exe.includes(m))) || DECKS[0]).id;
 }
-function flash(b) { haptic(10); b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130); }
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+const comboLabel = (k, m) => mapKeys(k || [], m).map(x => ({ ctrl: isMac() ? '⌃' : 'Ctrl', cmd: '⌘', alt: isMac() ? '⌥' : 'Alt', shift: '⇧', win: 'Win', space: 'Space', enter: '↵', left: '←', right: '→', up: '↑', down: '↓', esc: 'Esc' }[x] || x)).join(' ');
+let jogView = false;
+function renderDeck(el) {
+  const d = curDeck(), id = d.id, cus = custom[id] || [];
+  const jm = Math.min(S.jog[id] || 0, d.jog.length - 1);
+  const head = `<div class="chips"><button class="chip ${S.deckAuto ? 'on' : ''}" data-d="auto">${ic('wand-sparkles')}تلقائي</button>${DECKS.map(x => `<button class="chip ${!S.deckAuto && x.id === id ? 'on' : ''}" data-d="${x.id}"><i class="c" style="background:${x.color}"></i>${esc(x.name)}</button>`).join('')}</div>
+    <div class="deckhead"><span class="badge2" style="background:${d.color}">${ic(d.icon)}</span><span><b>${esc(d.name)}</b><small>${S.deckAuto ? 'بيتغير لوحده حسب اللي مفتوح على الكمبيوتر' : 'ثابت — اختار «تلقائي» عشان يتغير لوحده'}</small></span><span class="sp"></span>
+    <button class="chip ${jogView ? 'on' : ''}" id="jogBtn">${ic('circle-dot')}العجلة</button><button class="chip" id="addBtn">${ic('plus')}زرار</button></div>`;
+  if (jogView) {
+    el.innerHTML = head + `<div class="jogwrap"><div id="jog"><i></i></div><div class="jogmodes">${d.jog.map((j, i) => `<button class="chip ${i === jm ? 'on' : ''}" data-j="${i}">${esc(j.n)}</button>`).join('')}</div></div>`;
+  } else {
+    const secs = d.sections.slice();
+    if (cus.length) secs.push({ t: 'أزرارك', b: cus.map((b, i) => Object.assign({ cus: i }, b)) });
+    el.innerHTML = head + `<div style="--kc:${d.color};display:flex;flex-direction:column;gap:12px">${secs.map((sec, si) => {
+      const n = sec.b.length;
+      return `<div class="sec"><h4>${esc(sec.t)}</h4><div class="sgrid ${sec.big ? 'big' : ''} ${sec.ltr ? 'ltr' : ''} ${n === 3 ? 'n3' : n === 2 ? 'n2' : ''}">${sec.b.map((b, bi) => {
+        const icon = b.i === 'playpause' && mediaLive() ? (media.st === 'playing' ? 'pause' : 'play') : (b.i || (b.steps ? 'zap' : b.tx ? 'file-text' : b.url ? 'link' : 'keyboard'));
+        const sub = b.cus !== undefined ? (b.steps ? 'ماكرو · ' + b.steps.length : b.k ? comboLabel(b.k) : b.tx ? 'نص' : 'لينك') : comboLabel(b.k, b.m);
+        return `<button class="key ${b.i === 'playpause' ? 'hero' : ''} ${b.cus !== undefined ? 'custom' : ''}" data-s="${si}" data-b="${bi}">${ic(icon)}${esc(b.n)}<small>${esc(sub)}</small></button>`;
+      }).join('')}</div></div>`;
+    }).join('')}</div>`;
+    $$('.key', el).forEach(btn => {
+      const b = secs[+btn.dataset.s].b[+btn.dataset.b];
+      if (b.cus !== undefined) {
+        let lpT, held = false;
+        btn.addEventListener('touchstart', () => { held = false; lpT = setTimeout(() => { held = true; haptic(30); delCustom(id, b.cus); }, 600); }, { passive: true });
+        btn.addEventListener('touchend', () => clearTimeout(lpT)); btn.addEventListener('touchmove', () => clearTimeout(lpT), { passive: true });
+        tap(btn, () => { if (held) return; runBtn(b); flash(btn); });
+      } else tap(btn, () => { keys(b.k, 0, b.m); flash(btn); });
+    });
+  }
+  $$('.chips .chip', el).forEach(c => tap(c, () => { if (c.dataset.d === 'auto') S.deckAuto = true; else { S.deckAuto = false; S.deck = c.dataset.d; } saveS(); drawPanel(); renderSmart(); }));
+  tap($('#jogBtn', el), () => { jogView = !jogView; drawPanel(); });
+  tap($('#addBtn', el), () => addCustom(id));
+  $$('[data-j]', el).forEach(c => tap(c, () => { S.jog[id] = +c.dataset.j; saveS(); drawPanel(); }));
+  if (jogView) initJog(d, jm);
+}
 async function runBtn(b) {
   if (b.steps) { for (const x of b.steps) { if (x.w) await sleep(x.w); else { runBtn(x); await sleep(x.url ? 1500 : 350); } } return; }
   if (b.k) keys(b.k); else if (b.tx) send({ t: 'tx', s: b.tx }); else if (b.url) send({ t: 'open', url: b.url });
 }
-const stepLabel = x => x.k ? comboLabel(x.k) : x.tx ? '“' + x.tx.slice(0, 14) + '”' : x.url ? x.url.replace(/^https?:\/\//, '').slice(0, 18) : 'استنى ' + (x.w / 1000) + 'ث';
-function initJog(d) {
+function initJog(d, jm) {
   const jog = $('#jog'), dotEl = $('#jog i'); let a0 = null, acc = 0, rot = 0;
   const ang = t => { const r = jog.getBoundingClientRect(); return Math.atan2(t.clientY - (r.top + r.height / 2), t.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
   jog.addEventListener('touchstart', e => { e.preventDefault(); a0 = ang(e.targetTouches[0]); acc = 0; }, { passive: false });
   jog.addEventListener('touchmove', e => {
     e.preventDefault(); if (a0 === null) return;
     const a = ang(e.targetTouches[0]); let da = a - a0; if (da > 180) da -= 360; if (da < -180) da += 360; a0 = a;
-    acc += da; rot += da; dotEl.style.transform = `rotate(${rot}deg)`; dotEl.style.transformOrigin = '6px 55px';
-    const m = d.jog[jogMode], stepDeg = m.s ? 9 : 14;
+    acc += da; rot += da; dotEl.style.transform = `rotate(${rot}deg)`;
+    const m = d.jog[jm], stepDeg = m.s ? 9 : 14;
     while (Math.abs(acc) >= stepDeg) {
       const cw = acc > 0; acc -= (cw ? 1 : -1) * stepDeg;
       if (m.s) send({ t: 's', x: 0, y: cw ? -m.s / 2 : m.s / 2 }); else keys(cw ? m.cw : m.ccw);
@@ -635,7 +805,9 @@ function initJog(d) {
   }, { passive: false });
   jog.addEventListener('touchend', () => { a0 = null; });
 }
+
 const KEYLIST = ['a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q','r','s','t','u','v','w','x','y','z','0','1','2','3','4','5','6','7','8','9','enter','space','tab','esc','del','backspace','left','right','up','down','home','end','pgup','pgdn','[',']',';',"'",',','.','/','\\','-','=','`','f1','f2','f3','f4','f5','f6','f7','f8','f9','f10','f11','f12','num0','num1','num2','num3','num4','num5','num6','num7','num8','num9','prtsc','play','next','prev','mute','volup','voldown'];
+const stepLabel = x => x.k ? comboLabel(x.k) : x.tx ? '“' + x.tx.slice(0, 14) + '”' : x.url ? x.url.replace(/^https?:\/\//, '').slice(0, 18) : 'استنى ' + (x.w / 1000) + 'ث';
 function addCustom(id) {
   let type = 'k'; const m = {}, steps = [];
   sheet(`<h2>زرار جديد</h2><p>هيتضاف لديك «${esc(deckById(id).name)}». دوسة طويلة على الزرار بعد كده تمسحه.</p>
@@ -673,53 +845,165 @@ function addCustom(id) {
       if (type === 'mc') { if (!steps.length) { toast('ضيف خطوة واحدة على الأقل'); return; } b.steps = steps; }
       else if (type === 'k') b.k = ['ctrl', 'alt', 'shift', 'win'].filter(x => m[x]).concat($('#cK').value);
       else { const v = $('#cV').value.trim(); if (!v) { toast('الخانة فاضية'); return; } if (type === 'url') b.url = /^https?:\/\//i.test(v) ? v : 'https://' + v; else b.tx = v; }
-      (custom[id] = custom[id] || []).push(b); save('custom', custom); closeSheet(); renderDeck();
+      (custom[id] = custom[id] || []).push(b); save('custom', custom); closeSheet(); drawPanel();
     });
   });
 }
 function delCustom(id, i) {
   const b = custom[id][i];
   sheet(`<h2>تمسح «${esc(b.n)}»؟</h2><div class="acts"><button class="btn alt" id="dNo">لأ</button><button class="btn" id="dOk">امسح</button></div>`, el => {
-    tap($('#dNo', el), closeSheet); tap($('#dOk', el), () => { custom[id].splice(i, 1); save('custom', custom); closeSheet(); renderDeck(); });
+    tap($('#dNo', el), closeSheet); tap($('#dOk', el), () => { custom[id].splice(i, 1); save('custom', custom); closeSheet(); drawPanel(); });
   });
 }
 
-/* ---------- media + presentation ---------- */
-let mediaSeg = 'media', tm = { run: false, left: 0, total: 0, iv: 0, mins: 10 };
-function holdRepeat(el, fn) {
-  let iv, to; const stop = () => { clearTimeout(to); clearInterval(iv); };
-  el.addEventListener('touchstart', e => { e.preventDefault(); fn(); haptic(8); to = setTimeout(() => { iv = setInterval(() => { fn(); }, 90); }, 380); }, { passive: false });
-  el.addEventListener('touchend', stop); el.addEventListener('touchcancel', stop);
-  el.addEventListener('click', e => { if (e.detail !== 0 && !('ontouchstart' in window)) fn(); });
+/* ---------- media: real state from the computer ---------- */
+const media = { st: '', title: '', artist: '', app: '', pos: 0, dur: 0, vol: -1, muted: false, canSeek: false, art: '', artId: '', at: 0 };
+let optimistic = 0, volHold = 0, mediaSeg = 'media';
+function onMedia(m) {
+  const now = Date.now();
+  const keepSt = now < optimistic, keepVol = now < volHold;
+  const st0 = media.st, vol0 = media.vol, muted0 = media.muted;
+  Object.assign(media, m, { at: now });
+  if (keepSt) media.st = st0;
+  if (keepVol) { media.vol = vol0; media.muted = muted0; }
+  if (m.art) { media.art = m.art === '-' ? '' : m.art; artAccent(media.art); }
+  if (m.artId === '' ) { media.art = ''; artAccent(''); }
+  nat('setRemoteVolume', { vol: media.vol }).catch(() => {});
+  renderCtx(); renderSmart();
+  if (curPanel === 'media') updateMediaUI();
 }
-function renderMedia() {
-  const el = $('#tab-media');
-  el.innerHTML = `<div class="seg"><button data-v="media" class="${mediaSeg === 'media' ? 'on' : ''}">ميديا</button><button data-v="show" class="${mediaSeg === 'show' ? 'on' : ''}">عرض تقديمي</button></div><div class="mediac" id="mc"></div>`;
-  $$('.seg button', el).forEach(b => tap(b, () => { mediaSeg = b.dataset.v; renderMedia(); }));
-  const mc = $('#mc');
-  if (mediaSeg === 'media') {
-    mc.innerHTML = `<div class="transport"><button class="round" data-k="prev">${ic('skip-back')}</button><button class="round big" data-k="play">${ic('play')}</button><button class="round" data-k="next">${ic('skip-forward')}</button></div>
-      <div class="row"><button class="key" id="vDn">${ic('volume-1')}وطّي</button><button class="key" data-k="mute">${ic('volume-x')}كتم</button><button class="key" id="vUp">${ic('volume-2')}علّي</button></div>
-      <div class="card"><h3>${ic('play')}فيديو / يوتيوب</h3>
-        <div class="row"><button class="key" data-k="left">${ic('rewind')}-5 ث</button><button class="key" data-k="space">${ic('pause')}مسافة</button><button class="key" data-k="right">${ic('fast-forward')}+5 ث</button></div>
-        <div class="row" style="margin-top:8px"><button class="key" data-k="f">${ic('maximize')}ملء الشاشة</button><button class="key" data-k="c">${ic('captions')}ترجمة</button><button class="key" data-k="esc">${ic('x')}خروج</button></div>
-        <p class="note">زراير الصوت في الموبايل بتعلّي وتوطّي صوت الكمبيوتر طول ما التطبيق مفتوح.</p></div>`;
-    $$('[data-k]', mc).forEach(b => tap(b, () => { keys([b.dataset.k]); flash(b); }));
-    holdRepeat($('#vUp'), () => keys(['volup'])); holdRepeat($('#vDn'), () => keys(['voldown']));
-  } else {
-    mc.innerHTML = `<div class="row" style="flex:1;min-height:150px"><button class="slide prev" data-k="left">${ic('chevron-right')}السابق</button><button class="slide next" data-k="right">التالي${ic('chevron-left')}</button></div>
-      <div class="row"><button class="key" data-k="f5">ابدأ العرض</button><button class="key" data-k="shift f5">من هنا</button><button class="key" data-k="b">شاشة سودا</button><button class="key" data-k="esc">إنهاء</button></div>
-      <div class="card"><h3>${ic('timer')}تايمر العرض</h3><div class="timer" id="tmV">00:00</div>
-        <div class="chips" style="justify-content:center;margin:8px 0">${[5, 10, 15, 20, 30, 45].map(n => `<button class="chip ${tm.mins === n ? 'on' : ''}" data-min="${n}">${n} د</button>`).join('')}</div>
-        <div class="row"><button class="btn block" id="tmGo">${tm.run ? 'إيقاف مؤقت' : 'ابدأ'}</button><button class="btn alt" id="tmRe">تصفير</button></div>
-        <p class="note">الموبايل هيهتز قبل النهاية بدقيقة وعند انتهاء الوقت. زراير الصوت هنا بتقلّب السلايدات.</p></div>`;
-    $$('[data-k]', mc).forEach(b => tap(b, () => { keys(b.dataset.k.split(' ')); flash(b); }));
-    $$('[data-min]', mc).forEach(b => tap(b, () => { tm.mins = +b.dataset.min; tm.run = false; clearInterval(tm.iv); tm.left = tm.mins * 60; renderMedia(); }));
-    if (!tm.left && !tm.run) tm.left = tm.mins * 60;
-    tap($('#tmGo'), () => { tm.run = !tm.run; clearInterval(tm.iv); if (tm.run) { tm.end = Date.now() + tm.left * 1000; tm.iv = setInterval(tick, 500); } renderMedia(); });
-    tap($('#tmRe'), () => { tm.run = false; clearInterval(tm.iv); tm.left = tm.mins * 60; tm.w1 = tm.w0 = false; renderMedia(); });
-    drawTimer();
-  }
+function togglePlay() {
+  media.st = media.st === 'playing' ? 'paused' : 'playing'; optimistic = Date.now() + 1500;
+  mc('toggle'); renderCtx(); renderSmart(); if (curPanel === 'media') updateMediaUI(); haptic(15);
+}
+let volSendT = 0, volPending = null;
+function setVolume(v, fromKeys) {
+  v = clamp(Math.round(v), 0, 100);
+  media.vol = v; media.muted = false; volHold = Date.now() + 1200;
+  volPending = v;
+  if (!volSendT) volSendT = setTimeout(() => { volSendT = 0; if (volPending !== null) { mc('vol', volPending); volPending = null; } }, 80);
+  if (curPanel === 'media') updateMediaUI();
+  if (fromKeys) { toast('صوت الكمبيوتر ' + v + '%'); haptic(8); }
+  nat('setRemoteVolume', { vol: v }).catch(() => {});
+}
+// Accent color taken from the cover art.
+function artAccent(src) {
+  const set = (a, b) => { document.documentElement.style.setProperty('--acc', a); document.documentElement.style.setProperty('--acc2', b); };
+  if (!src) { set('#c4554e', '#9E3E39'); return; }
+  const img = new Image(); img.crossOrigin = 'anonymous';
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 24; const x = c.getContext('2d'); x.drawImage(img, 0, 0, 24, 24);
+      const d = x.getImageData(0, 0, 24, 24).data; let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) { const mx = Math.max(d[i], d[i + 1], d[i + 2]), mn = Math.min(d[i], d[i + 1], d[i + 2]); if (mx < 60 || mx - mn < 40) continue; const w = mx - mn; r += d[i] * w; g += d[i + 1] * w; b += d[i + 2] * w; n += w; }
+      if (!n) { set('#c4554e', '#9E3E39'); return; }
+      r /= n; g /= n; b /= n; const L = Math.max(r, g, b), k = L < 200 ? 200 / L : 1;
+      const f = v => Math.round(clamp(v * k, 0, 255));
+      set(`rgb(${f(r)},${f(g)},${f(b)})`, `rgb(${Math.round(f(r) * .62)},${Math.round(f(g) * .62)},${Math.round(f(b) * .62)})`);
+    } catch (e) { set('#c4554e', '#9E3E39'); }
+  };
+  img.onerror = () => set('#c4554e', '#9E3E39');
+  img.src = src;
+}
+function curPos() { return media.st === 'playing' ? Math.min(media.pos + (Date.now() - media.at) / 1000, media.dur || 1e9) : media.pos; }
+let mediaTick = 0;
+function renderMediaPanel(el) {
+  clearInterval(mediaTick);
+  if (mediaSeg === 'show') { renderPresenter(el); return; }
+  el.innerHTML = `<div class="mediaGlow"></div>
+    <div class="np"><div class="npArt" id="npArt"></div><div class="npInfo"><b id="npT"></b><small id="npA"></small><span class="npApp" id="npApp"></span></div></div>
+    <div class="prog"><span id="npCur">0:00</span><div class="track" id="npTrack"><i id="npFill"></i><b id="npKnob"></b></div><span id="npDur">0:00</span></div>
+    <div class="wheelbox"><button class="seekb" id="wB10" aria-label="-10">${ic('back10')}</button>
+      <div id="wheel"><div class="band"></div><svg class="arc" viewBox="0 0 100 100"><circle cx="50" cy="50" r="45" stroke="#ffffff12" stroke-width="7"/><circle id="wArc" cx="50" cy="50" r="45" stroke="var(--acc)" stroke-width="7" stroke-dasharray="0 283"/></svg>
+        <div id="wInner"><button class="wb" id="wMute" style="left:50%;top:15%"></button><button class="wb" id="wPrev" style="left:15%;top:50%">${ic('skip-back')}</button><button class="wb" id="wNext" style="left:85%;top:50%">${ic('skip-forward')}</button><button id="wPlay"></button></div>
+        <span class="wtip" id="wTip"></span></div>
+      <button class="seekb" id="wF10" aria-label="+10">${ic('fwd10')}</button></div>
+    <div class="volchip"><span class="chip" id="volChip"></span></div>
+    <div class="chips"><button class="chip" data-k="f">${ic('maximize')}ملء الشاشة</button><button class="chip" data-k="c">${ic('captions')}ترجمة</button><button class="chip" id="toShow">${ic('presentation')}عرض تقديمي</button><button class="chip" data-k="esc">${ic('x')}Esc</button></div>`;
+  tap($('#wPlay'), togglePlay);
+  tap($('#wPrev'), () => { mc('prev'); haptic(12); });
+  tap($('#wNext'), () => { mc('next'); haptic(12); });
+  tap($('#wMute'), () => { media.muted = !media.muted; volHold = Date.now() + 1200; mc('mute'); updateMediaUI(); haptic(12); });
+  tap($('#wB10'), () => { mc('seek', -10); media.pos = Math.max(0, curPos() - 10); media.at = Date.now(); updateMediaUI(); haptic(12); });
+  tap($('#wF10'), () => { mc('seek', 10); media.pos = curPos() + 10; media.at = Date.now(); updateMediaUI(); haptic(12); });
+  $$('.chips [data-k]', el).forEach(b => tap(b, () => { keys([b.dataset.k]); flash(b); }));
+  tap($('#toShow'), () => { mediaSeg = 'show'; drawPanel(); });
+  initWheel(); initTrack();
+  updateMediaUI();
+  mediaTick = setInterval(() => { if (curPanel === 'media' && media.st === 'playing') updateTime(); }, 500);
+}
+function updateTime() {
+  const p = curPos(), d = media.dur;
+  const cur = $('#npCur'); if (!cur) return;
+  cur.textContent = fmtT(p); $('#npDur').textContent = d ? fmtT(d) : '--:--';
+  const f = d ? clamp(p / d, 0, 1) * 100 : 0;
+  $('#npFill').style.width = f + '%'; $('#npKnob').style.left = f + '%';
+  $('#npTrack').classList.toggle('off', !media.canSeek || !d);
+}
+function updateMediaUI() {
+  if (!$('#npT')) return;
+  const live = mediaLive();
+  $('#npT').textContent = media.title || (media.st === 'playing' ? 'في صوت شغال على الكمبيوتر' : 'مفيش حاجة شغالة');
+  $('#npA').textContent = media.artist || (media.title ? '' : 'شغّل أغنية أو فيديو على الكمبيوتر');
+  $('#npApp').innerHTML = media.app ? ic('music') + esc(media.app) + (media.st === 'playing' ? ' · شغال' : media.st === 'paused' ? ' · واقف' : '') : '';
+  const art = $('#npArt'); art.style.backgroundImage = media.art ? `url("${media.art.replace(/"/g, '%22')}")` : ''; art.innerHTML = media.art ? '' : ic('music');
+  const playing = media.st === 'playing';
+  $('#wPlay').innerHTML = ic(playing ? 'pause' : 'play'); $('#wPlay').classList.toggle('playing', playing);
+  $('#wMute').innerHTML = ic(media.muted ? 'volume-x' : 'volume-2'); $('#wMute').classList.toggle('on', media.muted);
+  const v = media.vol >= 0 ? media.vol : 0;
+  $('#wArc').setAttribute('stroke-dasharray', `${(media.muted ? 0 : v) / 100 * 282.7} 283`);
+  $('#volChip').innerHTML = media.vol < 0 ? `${ic('volume-2')}لفّ الحلقة عشان تغيّر الصوت` : media.muted ? `${ic('volume-x')}الصوت مكتوم · ${v}%` : `${ic('volume-2')}الصوت ${v}% · لفّ الحلقة الخارجية`;
+  $('#volChip').classList.toggle('on', media.vol >= 0 && !media.muted);
+  $$('#wB10,#wF10').forEach(b => b.style.opacity = live || !media.st ? 1 : .5);
+  updateTime();
+}
+// Outer ring: turn to change the volume. Touches inside the inner disc are left to its buttons.
+function initWheel() {
+  const w = $('#wheel'), tip = $('#wTip');
+  let a0 = null, acc = 0, v0 = 0, lastHapt = 0;
+  const geo = t => { const r = w.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2; return { a: Math.atan2(t.clientY - cy, t.clientX - cx) * 180 / Math.PI, d: Math.hypot(t.clientX - cx, t.clientY - cy), R: r.width / 2 }; };
+  w.addEventListener('touchstart', e => {
+    const g = geo(e.targetTouches[0]);
+    if (g.d < g.R - 34) { a0 = null; return; } // inside the inner disc
+    e.preventDefault(); a0 = g.a; acc = 0; v0 = media.vol >= 0 ? media.vol : 50; lastHapt = v0;
+    tip.textContent = v0 + '%'; tip.classList.add('show');
+  }, { passive: false });
+  w.addEventListener('touchmove', e => {
+    if (a0 === null) return; e.preventDefault();
+    const g = geo(e.targetTouches[0]); let da = g.a - a0; if (da > 180) da -= 360; if (da < -180) da += 360; a0 = g.a; acc += da;
+    const v = clamp(Math.round(v0 + acc / 3.6), 0, 100);
+    if (v !== media.vol) { setVolume(v); tip.textContent = v + '%'; if (Math.abs(v - lastHapt) >= 5) { haptic(5); lastHapt = v; } }
+  }, { passive: false });
+  const end = () => { a0 = null; setTimeout(() => tip.classList.remove('show'), 500); };
+  w.addEventListener('touchend', end); w.addEventListener('touchcancel', end);
+}
+function initTrack() {
+  const t = $('#npTrack'); let on = false;
+  const at = x => { const r = t.getBoundingClientRect(); return clamp((x - r.left) / r.width, 0, 1); };
+  const show = f => { $('#npFill').style.width = f * 100 + '%'; $('#npKnob').style.left = f * 100 + '%'; $('#npCur').textContent = fmtT(f * media.dur); };
+  t.addEventListener('touchstart', e => { if (!media.canSeek || !media.dur) return; e.preventDefault(); on = true; show(at(e.touches[0].clientX)); }, { passive: false });
+  t.addEventListener('touchmove', e => { if (!on) return; e.preventDefault(); show(at(e.touches[0].clientX)); }, { passive: false });
+  t.addEventListener('touchend', e => { if (!on) return; on = false; const s = at(e.changedTouches[0].clientX) * media.dur; mc('seekto', s); media.pos = s; media.at = Date.now(); haptic(10); });
+}
+
+/* presentation mode inside the media panel */
+const tm = { run: false, left: 0, iv: 0, mins: 10 };
+function presenterStop() { if (mediaSeg === 'show' && !tm.run) mediaSeg = 'media'; }
+function renderPresenter(el) {
+  el.innerHTML = `<div class="phd"><button class="chip" id="backMedia">${ic('arrow-right')}الميديا</button><span class="sp"></span><b>عرض تقديمي</b></div>
+    <div class="row" style="min-height:150px;direction:ltr"><button class="slide prev" data-k="left">${ic('chevron-left')}السابق</button><button class="slide next" data-k="right">التالي${ic('chevron-right')}</button></div>
+    <div class="chips"><button class="chip" data-k="f5">${ic('presentation')}ابدأ العرض</button><button class="chip" data-k="shift f5">${ic('play')}من هنا</button><button class="chip" data-k="b">${ic('moon')}شاشة سودا</button><button class="chip" data-k="esc">${ic('square-x')}إنهاء</button></div>
+    <div class="card"><h3>${ic('timer')}تايمر العرض</h3><div class="timer" id="tmV">00:00</div>
+      <div class="chips" style="justify-content:center;margin:8px 0">${[5, 10, 15, 20, 30, 45].map(n => `<button class="chip ${tm.mins === n ? 'on' : ''}" data-min="${n}">${n} د</button>`).join('')}</div>
+      <div class="row"><button class="btn block" id="tmGo">${tm.run ? 'إيقاف مؤقت' : 'ابدأ'}</button><button class="btn alt" id="tmRe">تصفير</button></div>
+      <p class="note">الموبايل هيهتز قبل النهاية بدقيقة وعند انتهاء الوقت. زراير الصوت في الموبايل بتقلّب السلايدات.</p></div>`;
+  tap($('#backMedia'), () => { mediaSeg = 'media'; drawPanel(); });
+  $$('[data-k]', el).forEach(b => tap(b, () => { keys(b.dataset.k.split(' ')); flash(b); }));
+  $$('[data-min]', el).forEach(b => tap(b, () => { tm.mins = +b.dataset.min; tm.run = false; clearInterval(tm.iv); tm.left = tm.mins * 60; drawPanel(); }));
+  if (!tm.left && !tm.run) tm.left = tm.mins * 60;
+  tap($('#tmGo'), () => { tm.run = !tm.run; clearInterval(tm.iv); if (tm.run) { tm.end = Date.now() + tm.left * 1000; tm.iv = setInterval(tick, 500); } drawPanel(); });
+  tap($('#tmRe'), () => { tm.run = false; clearInterval(tm.iv); tm.left = tm.mins * 60; tm.w1 = tm.w0 = false; drawPanel(); });
+  drawTimer();
 }
 function tick() {
   tm.left = Math.round((tm.end - Date.now()) / 1000);
@@ -732,54 +1016,140 @@ function drawTimer() {
   el.textContent = (neg ? '-' : '') + String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   el.className = 'timer' + (tm.left <= 0 ? ' over' : tm.left <= 60 ? ' warn' : '');
 }
-window.addEventListener('aswanyVolKey', e => {
-  if (!st.on) return; const up = e.dir > 0;
-  if (curTab === 'media' && mediaSeg === 'show') keys([up ? 'right' : 'left']); else keys([up ? 'volup' : 'voldown']);
-});
+
+/* ---------- apps & windows ---------- */
+let appsAll = null, winsAll = [];
+const avatar = n => `<span class="av" style="background:hsl(${hue(n)} 55% 42%)">${esc((n || '?').trim().charAt(0).toUpperCase())}</span>`;
+function renderAppsPanel(el) {
+  el.innerHTML = `<div class="phd"><b>النوافذ المفتوحة</b><span class="sp"></span><button class="ib" id="winRe">${ic('refresh-cw')}</button></div>
+    <div class="list" id="winList"><div class="empty">...</div></div>
+    <div class="phd"><b>شغّل برنامج</b></div><input id="appQ" placeholder="دوّر على برنامج..." style="width:100%">
+    <div class="list" id="appList"></div>`;
+  tap($('#winRe'), () => send({ t: 'wins' }));
+  $('#appQ').addEventListener('input', drawApps);
+  send({ t: 'wins' }); if (!appsAll) send({ t: 'apps' }); else drawApps();
+}
+function renderWins(list) {
+  winsAll = list; const el = $('#winList'); if (!el) return;
+  el.innerHTML = list.length ? list.map((w, i) => { const app = prettyApp(w.exe) || w.title; return `<button data-i="${i}">${avatar(app)}<span class="t">${esc(w.title)}<small>${esc(app)}</small></span><span class="xx" data-x="${i}">${ic('x')}</span></button>`; }).join('') : '<div class="empty">مفيش نوافذ مفتوحة</div>';
+  $$('button', el).forEach(b => tap(b, e => {
+    const w = list[+b.dataset.i], x = e.target.closest('[data-x]');
+    if (x) { send({ t: 'winop', h: w.h, op: 'close' }); b.style.opacity = .4; setTimeout(() => send({ t: 'wins' }), 600); }
+    else { send({ t: 'focus', h: w.h }); haptic(10); toast('اتفتحت على الكمبيوتر'); }
+  }));
+}
+function drawApps() {
+  const el = $('#appList'), q = ($('#appQ') || {}).value || ''; if (!el) return;
+  if (!appsAll) { el.innerHTML = '<div class="empty">...</div>'; return; }
+  const f = appsAll.map((a, i) => ({ a, i })).filter(x => !q || x.a.name.toLowerCase().includes(q.toLowerCase())).slice(0, q ? 14 : 6);
+  el.innerHTML = f.map(x => `<button data-i="${x.i}">${avatar(x.a.name)}<span class="t">${esc(x.a.name)}</span>${ic('rocket')}</button>`).join('') || '<div class="empty">مفيش برنامج بالاسم ده</div>';
+  $$('button', el).forEach(b => tap(b, () => { send({ t: 'launch', i: +b.dataset.i }); haptic(10); toast('بيفتح على الكمبيوتر...'); }));
+}
+
+/* ---------- power & stats ---------- */
+let statsT, renderWatch = { on: false, hot: 0, cool: 0, armed: false }, shutdownAt = load('offAt', 0), lastStats = null;
+const gauge = (id, v, label, color) => `<div class="gauge" id="${id}"><svg viewBox="0 0 70 70"><circle cx="35" cy="35" r="29" stroke="#ffffff12"/><circle class="gc" cx="35" cy="35" r="29" stroke="${color}" stroke-dasharray="${v / 100 * 182} 182" stroke-linecap="round"/></svg><span class="gv">${v < 0 ? '—' : v + '%'}</span><span class="gl">${label}</span></div>`;
+function renderPowerPanel(el) {
+  const s = lastStats || { cpu: 0, ram: 0, batt: -1 };
+  const offTxt = shutdownAt > Date.now() ? `الجهاز هيطفي الساعة ${new Date(shutdownAt).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' })}` : '';
+  el.innerHTML = `<div class="gauges">${gauge('gCpu', s.cpu, 'البروسيسور', 'var(--acc)')}${gauge('gRam', s.ram, 'الرام', '#5b8def')}${gauge('gBat', s.batt, s.batt < 0 ? 'كمبيوتر مكتبي' : 'البطارية', '#4fc08a')}</div>
+    <div class="pgrid"><button class="pk" data-p="lock">${ic('lock')}قفل</button><button class="pk" data-p="screenoff">${ic('monitor-off')}اطفي الشاشة</button><button class="pk" data-p="sleep">${ic('moon')}سكون</button>
+    <button class="pk danger" data-p="restart">${ic('rotate-cw')}ريستارت</button><button class="pk danger" data-p="off">${ic('power')}اطفي</button><button class="pk" data-p="timer">${ic('hourglass')}اطفي بعد...</button></div>
+    ${offTxt ? `<div class="banner">${ic('hourglass')}${offTxt}<button class="btn" id="offCancel">إلغاء</button></div>` : ''}
+    <button class="sw ${renderWatch.on ? 'on' : ''}" id="rw"><span>${ic('bell-ring')} نبّهني لما الريندر يخلص<small id="rwState">${renderWatch.on ? (renderWatch.armed ? 'شايف إن الجهاز شغال على حاجة تقيلة — هنبّهك أول ما يخلص' : 'مستني الريندر يبدأ...') : 'سيب التطبيق مفتوح، والموبايل هيرن ويهتز أول ما الجهاز يهدى'}</small></span><i class="tg"></i></button>`;
+  $$('[data-p]', el).forEach(b => tap(b, () => power(b.dataset.p)));
+  tap($('#offCancel', el), () => send({ t: 'pow', op: 'cancel' }));
+  tap($('#rw', el), () => { renderWatch = { on: !renderWatch.on, hot: 0, cool: 0, armed: false }; drawPanel(); statsLoop(); if (renderWatch.on) toast('تمام — سيب التطبيق مفتوح'); });
+}
+function statsLoop() {
+  clearInterval(statsT);
+  if (!st.on || !(curPanel === 'power' || renderWatch.on)) return;
+  send({ t: 'stats' }); statsT = setInterval(() => send({ t: 'stats' }), 2000);
+}
+function onStats(v) {
+  lastStats = v;
+  const g = (id, val) => { const e = $('#' + id); if (!e) return; $('.gc', e).setAttribute('stroke-dasharray', `${Math.max(0, val) / 100 * 182} 182`); $('.gv', e).textContent = val < 0 ? '—' : val + '%'; };
+  g('gCpu', v.cpu); g('gRam', v.ram); g('gBat', v.batt);
+  const bl = $('#gBat .gl'); if (bl) bl.textContent = v.batt < 0 ? 'كمبيوتر مكتبي' : 'البطارية' + (v.ac ? ' · بيشحن' : '');
+  if (renderWatch.on) {
+    if (v.cpu >= 45) { renderWatch.hot++; renderWatch.cool = 0; if (renderWatch.hot >= 3) renderWatch.armed = true; }
+    else if (v.cpu < 20) { renderWatch.cool++; if (renderWatch.armed && renderWatch.cool >= 5) renderDone(); }
+    else renderWatch.cool = 0;
+    const s = $('#rwState'); if (s) s.textContent = renderWatch.armed ? 'شايف إن الجهاز شغال على حاجة تقيلة — هنبّهك أول ما يخلص' : 'مستني الريندر يبدأ...';
+  }
+}
+function renderDone() {
+  renderWatch = { on: false, hot: 0, cool: 0, armed: false };
+  nat('vibrate', { ms: 1500 }).catch(() => { try { navigator.vibrate([500, 200, 500, 200, 500]); } catch (e) {} });
+  try { const a = new (window.AudioContext || window.webkitAudioContext)(); [0, .25, .5].forEach((t, i) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 660 + i * 220; g.gain.setValueAtTime(.25, a.currentTime + t); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + t + .22); o.connect(g); g.connect(a.destination); o.start(a.currentTime + t); o.stop(a.currentTime + t + .23); }); } catch (e) {}
+  sheet(`<h2>الريندر خلص</h2><p>الكمبيوتر هدي — استهلاك البروسيسور نزل. تقدر تروح تشوف شغلك.</p><div class="acts"><button class="btn" id="rdOk">تمام</button></div>`, el => tap($('#rdOk', el), closeSheet));
+  if (curPanel === 'power') drawPanel(); statsLoop();
+}
+function power(op) {
+  if (op === 'lock' || op === 'screenoff' || op === 'sleep') { send({ t: 'pow', op }); haptic(20); toast('تمام'); return; }
+  if (op === 'timer') {
+    sheet(`<h2>اطفي الكمبيوتر بعد...</h2><p>مفيد لو سايب ريندر أو فيلم شغال وهتنام.</p><div class="pgrid">${[15, 30, 45, 60, 90, 120].map(m => `<button class="pk" data-m="${m}">${ic('hourglass')}${m < 60 ? m + ' دقيقة' : (m / 60) + ' ساعة'}</button>`).join('')}</div><div class="acts"><button class="btn alt" id="pNo">إلغاء</button></div>`, el => {
+      $$('[data-m]', el).forEach(b => tap(b, () => { send({ t: 'pow', op: 'off', after: +b.dataset.m * 60 }); closeSheet(); }));
+      tap($('#pNo', el), closeSheet);
+    }); return;
+  }
+  const name = op === 'off' ? 'تطفي الكمبيوتر' : 'تعمل ريستارت';
+  sheet(`<h2>متأكد إنك عايز ${name}؟</h2><p>أي شغل مش محفوظ ممكن يضيع.</p><div class="acts"><button class="btn alt" id="pNo">لأ</button><button class="btn" id="pOk">أيوه</button></div>`, el => {
+    tap($('#pNo', el), closeSheet); tap($('#pOk', el), () => { send({ t: 'pow', op, after: 5 }); closeSheet(); });
+  });
+}
+function onPow(m) {
+  if (m.op === 'cancel') { shutdownAt = 0; save('offAt', 0); toast(m.ok ? 'اتلغى' : 'مفيش إطفاء متجدول'); }
+  else if (m.op === 'off' && m.ok && m.after > 60) { shutdownAt = Date.now() + m.after * 1000; save('offAt', shutdownAt); toast('تمام، اتظبط'); }
+  else if (!m.ok) toast('الأمر ما اتنفذش');
+  if (curPanel === 'power') drawPanel();
+}
 
 /* ---------- screen view ---------- */
-let shotMeta = null, shotBusy = false, shotOn = false, shotURL = '', vw = { s: 1, x: 0, y: 0, fit: 1, iw: 0, ih: 0 }, shotT;
+let shotMeta = null, shotBusy = false, shotOn = false, shotURL = '', vw = { s: 1, x: 0, y: 0, fit: 1, iw: 0, ih: 0 }, shotT, shotMon = 0, shotCount = 1, fpsN = 0, fpsT = 0;
+$('#vQ').innerHTML = ic('scan-line'); $('#vKb').innerHTML = ic('keyboard') + 'كيبورد'; $('#vFit').innerHTML = ic('maximize') + 'الحجم كله'; $('#vShot').innerHTML = ic('camera') + 'صوّرها وابعتها';
+tap($('#vKb'), openKb);
+tap($('#vQ'), () => { S.shotQ = (S.shotQ + 1) % 3; saveS(); toast(['جودة خفيفة (أسرع)', 'جودة متوسطة', 'جودة عالية'][S.shotQ]); });
+tap($('#vFit'), () => { vw.s = vw.fit; center(); applyView(); });
+tap($('#vShot'), () => { send({ t: 'chatshot' }); toast('اتصوّرت — هتلاقيها في المشاركة', { label: 'افتح', fn: () => { history.back(); setTimeout(() => openPage('chat'), 50); } }); });
+tap($('#vMon'), () => { shotMon = shotCount > 1 ? (shotMon + 1) % (shotCount + 1) : 0; drawMon(); haptic(10); });
+function drawMon() { $('#vMon').innerHTML = ic('monitor') + (shotCount > 1 ? (shotMon ? `شاشة ${shotMon} من ${shotCount}` : 'تتبع الماوس') : 'شاشة واحدة'); }
 function screenActive(on) {
   shotOn = on && st.on; clearTimeout(shotT);
   if (!on) return;
-  const el = $('#tab-screen');
-  if (!$('#view')) {
-    el.innerHTML = `<div id="view"><img id="viewImg" alt=""><div id="viewCur" class="hidden"></div><div class="viewmsg" id="viewMsg">بيجيب شاشة الكمبيوتر...</div></div>
-      <div id="mtools"><button class="tool" id="vKb">${ic('keyboard')}كيبورد</button><button class="tool" id="vQ">${ic('scan-line')}<span></span></button><button class="tool" id="vFit">${ic('maximize')}الحجم كله</button></div>
-      <p class="note" style="color:var(--mut);font-size:12px;text-align:center;flex:none">لمسة = كليك · لمستين = دبل كليك · ضغطة طويلة = كليك يمين · صباعين = تكبير وتحريك</p>`;
-    tap($('#vKb'), () => { showTab('mouse'); openKb(); });
-    tap($('#vQ'), () => { S.shotQ = (S.shotQ + 1) % 3; saveS(); drawQ(); });
-    tap($('#vFit'), () => { vw.s = vw.fit; center(); applyView(); });
-    initView();
-  }
-  drawQ(); requestShot();
+  drawMon(); requestShot();
 }
-function drawQ() { const s = $('#vQ span'); if (s) s.textContent = ['جودة خفيفة', 'جودة متوسطة', 'جودة عالية'][S.shotQ]; }
 function requestShot() {
   if (!shotOn || shotBusy || document.hidden) return;
-  shotBusy = true; const q = [[640, 45], [1100, 60], [1700, 75]][S.shotQ];
-  send({ t: 'shot', w: q[0], q: q[1] });
-  clearTimeout(shotT); shotT = setTimeout(() => { shotBusy = false; requestShot(); }, 4000); // watchdog
+  shotBusy = true; const q = [[720, 45], [1200, 60], [1800, 72]][S.shotQ];
+  send({ t: 'shot', w: q[0], q: q[1], mon: shotMon });
+  clearTimeout(shotT); shotT = setTimeout(() => { shotBusy = false; requestShot(); }, 4000);
 }
-function shotErr(e) { shotBusy = false; const m = $('#viewMsg'); if (m) { m.classList.remove('hidden'); m.textContent = 'مش قادر يجيب الشاشة: ' + e; } clearTimeout(shotT); shotT = setTimeout(requestShot, 2000); }
+function shotErr(e) { shotBusy = false; const m = $('#viewMsg'); m.classList.remove('hidden'); m.textContent = 'مش قادر يجيب الشاشة: ' + e; $('#vLive').classList.remove('on'); clearTimeout(shotT); shotT = setTimeout(requestShot, 2500); }
 function onFrame(blob) {
   const img = $('#viewImg'); shotBusy = false; clearTimeout(shotT);
-  if (!img || !shotMeta) return;
+  if (!shotMeta || !shotOn) return;
   const url = URL.createObjectURL(blob), meta = shotMeta;
   img.onload = () => {
     if (shotURL) URL.revokeObjectURL(shotURL); shotURL = url;
     $('#viewMsg').classList.add('hidden');
+    if (meta.count && meta.count !== shotCount) { shotCount = meta.count; drawMon(); }
     if (vw.iw !== meta.w || vw.ih !== meta.h) { vw.iw = meta.w; vw.ih = meta.h; fitView(); }
-    const c = $('#viewCur'); c.classList.remove('hidden');
+    const c = $('#viewCur');
+    const inside = meta.cx >= 0 && meta.cy >= 0 && meta.cx <= meta.sw && meta.cy <= meta.sh;
+    c.classList.toggle('hidden', !inside);
     c.style.left = (vw.x + meta.cx / meta.sw * vw.iw * vw.s) + 'px'; c.style.top = (vw.y + meta.cy / meta.sh * vw.ih * vw.s) + 'px';
-    shotT = setTimeout(requestShot, 70);
+    fpsN++; const now = performance.now(); if (now - fpsT > 1000) { $('#vLive span').textContent = 'LIVE · ' + Math.round(fpsN * 1000 / (now - fpsT)) + ' fps'; fpsN = 0; fpsT = now; }
+    $('#vLive').classList.add('on');
+    shotT = setTimeout(requestShot, 40);
   };
   img.src = url;
 }
 function fitView() { const v = $('#view'); vw.fit = Math.min(v.clientWidth / vw.iw, v.clientHeight / vw.ih); vw.s = vw.fit; center(); applyView(); }
 function center() { const v = $('#view'); vw.x = (v.clientWidth - vw.iw * vw.s) / 2; vw.y = (v.clientHeight - vw.ih * vw.s) / 2; }
 function applyView() { const i = $('#viewImg'); i.style.width = vw.iw + 'px'; i.style.height = vw.ih + 'px'; i.style.transform = `translate(${vw.x}px,${vw.y}px) scale(${vw.s})`; }
-function initView() {
+window.addEventListener('resize', () => { if (curPage === 'screen' && vw.iw) setTimeout(fitView, 200); });
+(function initView() {
   const v = $('#view'); let t0 = 0, p0 = null, moved = false, n = 0, lastTap = 0, lp, d0 = 0, c0 = null, longDone = false;
   const pos = t => { const r = v.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; };
   const norm = p => ({ x: (p.x - vw.x) / (vw.iw * vw.s), y: (p.y - vw.y) / (vw.ih * vw.s) });
@@ -808,157 +1178,127 @@ function initView() {
     if (n === 1 && !moved && !longDone && now - t0 < 400) { const q = norm(p0); if (inside(q)) { const dbl = now - lastTap < 320; send({ t: 'abs', x: +q.x.toFixed(4), y: +q.y.toFixed(4), c: dbl ? 3 : 1 }); lastTap = dbl ? 0 : now; haptic(10); } }
     n = 0;
   }, { passive: false });
-}
+})();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { requestShot(); setTimeout(pushPhoneClip, 500); if (st.want && !st.on && ws && ws.readyState > 1) lost(); } });
 
-/* ---------- more ---------- */
-let statsT, renderWatch = { on: false, hot: 0, cool: 0, armed: false }, shutdownAt = load('offAt', 0);
-function statsLoop() {
-  clearInterval(statsT);
-  if (!st.on || !(curTab === 'more' || renderWatch.on)) return;
-  send({ t: 'stats' }); statsT = setInterval(() => send({ t: 'stats' }), 2000);
+/* ---------- sharing chat ---------- */
+let chat = [], unread = 0;
+const uploads = [];
+const chatKey = () => 'chat.' + (st.hi ? st.hi.id : '');
+function loadChat() { chat = load(chatKey(), []); renderChat(); }
+function saveChat() { save(chatKey(), chat.slice(-150)); }
+const chatSeq = () => chat.reduce((a, m) => Math.max(a, m.seq || 0), 0);
+function onChatList(m) {
+  if (m.full) chat = m.list || [];
+  else (m.list || []).forEach(x => { if (!chat.some(y => y.id === x.id)) chat.push(x); });
+  chat.sort((a, b) => a.seq - b.seq); saveChat(); renderChat();
 }
-function onStats(v) {
-  const set = (id, val) => { const e = $(id); if (e) e.style.width = Math.max(2, val) + '%'; };
-  const tx = (id, t) => { const e = $(id); if (e) e.textContent = t; };
-  set('#bCpu', v.cpu); tx('#vCpu', v.cpu + '%'); set('#bRam', v.ram); tx('#vRam', v.ram + '%');
-  tx('#vBat', v.batt < 0 ? 'كمبيوتر مكتبي' : v.batt + '%' + (v.ac ? ' · بيشحن' : ''));
-  if (renderWatch.on) {
-    if (v.cpu >= 45) { renderWatch.hot++; renderWatch.cool = 0; if (renderWatch.hot >= 3) renderWatch.armed = true; }
-    else if (v.cpu < 20) { renderWatch.cool++; if (renderWatch.armed && renderWatch.cool >= 5) renderDone(); }
-    else renderWatch.cool = 0;
-    tx('#rwState', renderWatch.armed ? 'شايف إن الجهاز شغال على حاجة تقيلة — هنبّهك أول ما يخلص' : 'مستني الريندر يبدأ...');
+function onChatMsg(x) {
+  if (chat.some(y => y.id === x.id)) return;
+  chat.push(x); saveChat();
+  if (curPage === 'chat') { renderChat(); if (x.from === 'pc') haptic(15); }
+  else if (x.from === 'pc') {
+    unread++; drawBadge(); haptic(25);
+    toast(x.kind === 'file' ? 'ملف من الكمبيوتر: ' + x.name : 'رسالة من الكمبيوتر', { label: 'افتح', fn: () => openPage('chat') });
   }
 }
-function renderDone() {
-  renderWatch = { on: false, hot: 0, cool: 0, armed: false };
-  nat('vibrate', { ms: 1500 }).catch(() => { try { navigator.vibrate([500, 200, 500, 200, 500]); } catch (e) {} });
-  try { const a = new (window.AudioContext || window.webkitAudioContext)(); [0, .25, .5].forEach((t, i) => { const o = a.createOscillator(), g = a.createGain(); o.frequency.value = 660 + i * 220; g.gain.setValueAtTime(.25, a.currentTime + t); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + t + .22); o.connect(g); g.connect(a.destination); o.start(a.currentTime + t); o.stop(a.currentTime + t + .23); }); } catch (e) {}
-  sheet(`<h2>الريندر خلص</h2><p>الكمبيوتر هدي — استهلاك البروسيسور نزل. تقدر تروح تشوف شغلك.</p><div class="acts"><button class="btn" id="rdOk">تمام</button></div>`, el => tap($('#rdOk', el), closeSheet));
-  if (curTab === 'more') renderMore(); statsLoop();
-}
-const sw = (id, on, title, sub) => `<button class="sw ${on ? 'on' : ''}" id="${id}"><span>${title}${sub ? `<small>${sub}</small>` : ''}</span><i class="tg"></i></button>`;
-function renderMore() {
-  const el = $('#tab-more'); el.classList.add('scroll');
-  const offTxt = shutdownAt > Date.now() ? `الجهاز هيطفي الساعة ${new Date(shutdownAt).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' })}` : '';
-  el.innerHTML = `${updBanner}
-  <div class="card"><h3>${ic('cpu')}حالة الكمبيوتر</h3>
-    <div class="kv"><span>البروسيسور</span><b id="vCpu">—</b></div><div class="bar"><i id="bCpu" style="width:2%"></i></div>
-    <div class="kv"><span>الرام</span><b id="vRam">—</b></div><div class="bar"><i id="bRam" style="width:2%"></i></div>
-    <div class="kv"><span>البطارية</span><b id="vBat">—</b></div>
-    <div style="margin-top:8px">${sw('rw', renderWatch.on, `${ic('bell-ring')} نبّهني لما الريندر يخلص`, renderWatch.on ? '<span id="rwState">مستني الريندر يبدأ...</span>' : 'سيب التطبيق مفتوح، والموبايل هيرن ويهتز أول ما الجهاز يهدى')}</div></div>
-  <div class="card"><h3>${ic('clipboard')}الكليببورد</h3>
-    <textarea class="ta" id="clipTa" placeholder="اكتب أو الصق نص هنا..."></textarea>
-    <div class="row" style="margin-top:8px"><button class="btn block" id="clipSend">${ic('send')}ابعت والصق</button><button class="btn alt block" id="clipGet">${ic('download')}هات من الكمبيوتر</button></div></div>
-  <div class="card"><h3>${ic('upload')}ابعت ملفات وصور للكمبيوتر</h3>
-    <div class="row"><button class="btn block" id="upBtn">${ic('upload')}اختار ملفات</button><button class="btn alt" id="upOpen">${ic('folder-open')}</button></div>
-    <div class="prog" id="upProg">بتتحفظ في Downloads / Aswany Remote</div></div>
-  <div class="card"><h3>${ic('folder-open')}ملفات الكمبيوتر</h3>
-    <button class="btn alt block" id="fsBtn">${ic('folder-open')}تصفّح ونزّل على الموبايل</button>
-    <p class="note">وعشان تبعت من الكمبيوتر للموبايل: افتح برنامج Aswany Remote على الكمبيوتر واسحب الملفات فيه.</p></div>
-  <div class="card"><h3>${ic('link')}افتح لينك على الكمبيوتر</h3>
-    <div class="row"><input id="urlIn" dir="ltr" inputmode="url" placeholder="youtube.com/..." style="flex:1"><button class="btn" id="urlGo">افتح</button></div></div>
-  <div class="card"><h3>${ic('rocket')}شغّل برنامج</h3><input id="appQ" placeholder="دوّر على برنامج..." style="width:100%"><div class="list" id="appList" style="margin-top:6px"></div></div>
-  <div class="card"><h3>${ic('app-window')}النوافذ المفتوحة <button class="ghost" id="winRe" style="margin-inline-start:auto;padding:2px 8px">${ic('refresh-cw')}</button></h3><div class="list" id="winList"><div class="empty">...</div></div></div>
-  <div class="card"><h3>${ic('power')}الباور</h3>
-    <div class="pgrid"><button class="key" data-p="lock">${ic('lock')}قفل</button><button class="key" data-p="screenoff">${ic('monitor-off')}اطفي الشاشة</button><button class="key" data-p="sleep">${ic('moon')}سكون</button>
-    <button class="key danger" data-p="restart">${ic('rotate-cw')}ريستارت</button><button class="key danger" data-p="off">${ic('power')}اطفي</button><button class="key" data-p="timer">${ic('hourglass')}اطفي بعد...</button></div>
-    <div class="prog" id="offInfo">${offTxt ? `${offTxt} <button class="ghost" id="offCancel">إلغاء</button>` : ''}</div></div>
-  <div class="card"><h3>${ic('settings')}الإعدادات</h3>
-    <div class="rng"><span>سرعة الماوس</span><input type="range" id="sSpeed" min="0.6" max="3.5" step="0.1" value="${S.speed}"></div>
-    <div class="rng"><span>سرعة السكرول</span><input type="range" id="sScroll" min="0.3" max="3" step="0.1" value="${S.scroll}"></div>
-    ${sw('oAccel', S.accel, 'تسارع الماوس', 'حركة سريعة = مسافة أكبر')}${sw('oNat', S.natural, 'سكرول طبيعي', 'المحتوى يمشي مع صباعك زي الموبايل')}${sw('oBtn', S.buttons, 'زراير الماوس تحت اللوحة')}${sw('oHap', S.haptic, 'اهتزاز عند اللمس')}
-    ${NATIVE ? sw('oClip', S.clipSync, 'نسخ ولصق تلقائي', 'اللي تنسخه على الكمبيوتر يتنسخ على الموبايل، والعكس أول ما تفتح التطبيق') + sw('oCall', S.callPause, 'وقّف الميديا لما يجيلي تليفون', 'ويندوز: إيقاف مؤقت · ماك: كتم الصوت') + sw('oCallR', S.callResume, 'كمّل بعد المكالمة') : ''}
-    ${NATIVE ? sw('oVol', S.volkeys, 'زراير الصوت تتحكم في الكمبيوتر') + sw('oAwk', S.awake, 'الشاشة تفضل منورة وأنا متصل') : ''}</div>
-  <div class="card"><h3>${ic('laptop')}${esc(st.hi ? st.hi.name : '')}</h3>
-    <div class="kv"><span>العنوان</span><b dir="ltr">${esc(st.pc ? st.pc.ip : '')}</b></div><div class="kv"><span>إصدار التطبيق</span><b dir="ltr">1.${window.APP_BUILD || 0}</b></div>
-    <div class="row" style="margin-top:10px"><button class="btn alt block" id="dc">${ic('log-out')}اقطع الاتصال</button><button class="btn alt block" id="forget">${ic('trash-2')}انسى الكمبيوتر ده</button></div>
-    <p class="note">Mustafa Alaswany · mustafaalaswany.com</p></div>`;
-
-  if ($('#updBtn')) tap($('#updBtn'), installUpdate);
-  tap($('#rw'), () => { renderWatch = { on: !renderWatch.on, hot: 0, cool: 0, armed: false }; renderMore(); statsLoop(); if (renderWatch.on) toast('تمام — سيب التطبيق مفتوح'); });
-  tap($('#clipSend'), () => { const v = $('#clipTa').value; if (!v) { toast('اكتب حاجة الأول'); return; } send({ t: 'clip', op: 'set', s: v, paste: true }); });
-  tap($('#clipGet'), () => send({ t: 'clip', op: 'get' }));
-  tap($('#upBtn'), () => $('#filePick').click());
-  tap($('#upOpen'), () => { send({ t: 'recv' }); toast('فتحت الفولدر على الكمبيوتر'); });
-  const goUrl = () => { let v = $('#urlIn').value.trim(); if (!v) return; if (!/^https?:\/\//i.test(v)) v = 'https://' + v; send({ t: 'open', url: v }); $('#urlIn').value = ''; toast('اتفتح على الكمبيوتر'); };
-  tap($('#urlGo'), goUrl); $('#urlIn').addEventListener('keydown', e => { if (e.key === 'Enter') goUrl(); });
-  $('#appQ').addEventListener('input', () => drawApps());
-  $('#appQ').addEventListener('focus', () => { if (!appsAll) send({ t: 'apps' }); });
-  tap($('#winRe'), () => send({ t: 'wins' }));
-  $$('[data-p]', el).forEach(b => tap(b, () => power(b.dataset.p)));
-  if ($('#offCancel')) tap($('#offCancel'), () => { send({ t: 'pow', op: 'cancel' }); });
-  $('#sSpeed').addEventListener('input', e => { S.speed = +e.target.value; saveS(); });
-  $('#sScroll').addEventListener('input', e => { S.scroll = +e.target.value; saveS(); });
-  const tog = (id, key, after) => { const b = $(id); if (b) tap(b, () => { S[key] = !S[key]; saveS(); b.classList.toggle('on', S[key]); if (after) after(); }); };
-  tog('#oAccel', 'accel'); tog('#oNat', 'natural'); tog('#oBtn', 'buttons', renderTools); tog('#oHap', 'haptic'); tog('#oVol', 'volkeys', nativeState); tog('#oAwk', 'awake', nativeState);
-  tap($('#dc'), () => { userLeft = true; disconnect(); });
-  tog('#oClip', 'clipSync', () => { send({ t: 'sync', on: !!S.clipSync }); pushPhoneClip(); });
-  tog('#oCall', 'callPause', callWatch); tog('#oCallR', 'callResume', callWatch);
-  tap($('#fsBtn'), () => { fsOpen = true; sheet('<div class="empty">...</div>'); send({ t: 'ls', path: load('fsLast', '') }); });
-  tap($('#forget'), () => { if (st.hi) { delete pcs[st.hi.id]; save('pcs', pcs); } userLeft = true; disconnect(); toast('اتمسح — هتحتاج كود ربط جديد المرة الجاية'); });
-  send({ t: 'wins' }); drawApps();
-}
-function onClip(s) { const ta = $('#clipTa'); if (ta) ta.value = s || ''; if (!s) { toast('الكليببورد على الكمبيوتر فاضي'); return; }
-  nat('clipboardWrite', { text: s }).then(() => toast('اتنسخ على الموبايل')).catch(() => { (navigator.clipboard ? navigator.clipboard.writeText(s) : Promise.reject()).then(() => toast('اتنسخ على الموبايل')).catch(() => toast('النص ظهر في الخانة')); }); }
-function renderWins(list) {
-  const el = $('#winList'); if (!el) return;
-  el.innerHTML = list.length ? list.map(w => `<button data-h="${w.h}"><span class="t">${esc(w.title)}</span><small>${esc((w.exe || '').replace(/\.exe$/, ''))}</small><span class="xx" data-x="${w.h}">${ic('x')}</span></button>`).join('') : '<div class="empty">مفيش نوافذ مفتوحة</div>';
-  $$('button', el).forEach(b => tap(b, e => {
-    const x = e.target.closest('[data-x]');
-    if (x) { send({ t: 'winop', h: +x.dataset.x, op: 'close' }); setTimeout(() => send({ t: 'wins' }), 500); }
-    else { send({ t: 'focus', h: +b.dataset.h }); haptic(10); toast('اتفتحت على الكمبيوتر'); }
-  }));
-}
-let appsAll = null;
-function renderApps(list) { appsAll = list; drawApps(); }
-function drawApps() {
-  const el = $('#appList'), q = ($('#appQ') || {}).value || ''; if (!el) return;
-  if (!appsAll) { el.innerHTML = ''; return; }
-  const f = appsAll.map((a, i) => ({ a, i })).filter(x => !q || x.a.name.toLowerCase().includes(q.toLowerCase())).slice(0, q ? 12 : 6);
-  el.innerHTML = f.map(x => `<button data-i="${x.i}">${ic('rocket')}<span class="t">${esc(x.a.name)}</span></button>`).join('') || '<div class="empty">مفيش برنامج بالاسم ده</div>';
-  $$('button', el).forEach(b => tap(b, () => { send({ t: 'launch', i: +b.dataset.i }); haptic(10); toast('بيفتح على الكمبيوتر...'); }));
-}
-function power(op) {
-  if (op === 'lock' || op === 'screenoff' || op === 'sleep') { send({ t: 'pow', op }); haptic(20); return; }
-  if (op === 'timer') {
-    sheet(`<h2>اطفي الكمبيوتر بعد...</h2><p>مفيد لو سايب ريندر أو فيلم شغال وهتنام.</p><div class="pgrid">${[15, 30, 45, 60, 90, 120].map(m => `<button class="key" data-m="${m}">${m < 60 ? m + ' دقيقة' : (m / 60) + ' ساعة'}</button>`).join('')}</div><div class="acts"><button class="btn alt" id="pNo">إلغاء</button></div>`, el => {
-      $$('[data-m]', el).forEach(b => tap(b, () => { send({ t: 'pow', op: 'off', after: +b.dataset.m * 60 }); closeSheet(); }));
-      tap($('#pNo', el), closeSheet);
-    }); return;
+function drawBadge() { const b = $('#chatBadge'); b.textContent = unread > 9 ? '9+' : unread; b.classList.toggle('hidden', !unread); }
+const fileUrl = (id, dlq) => `${base()}/chatfile?sid=${st.sid}&id=${id}${dlq ? '&dl=1' : ''}`;
+const linkify = t => esc(t).replace(/https?:\/\/[^\s<]+/g, u => `<a data-u="${u}">${u}</a>`);
+const fileIcon = n => { const e = (n.split('.').pop() || '').toLowerCase(); return /^(mp4|mov|mkv|avi|webm|m4v)$/.test(e) ? 'file-video' : /^(mp3|wav|m4a|aac|flac|ogg)$/.test(e) ? 'file-audio' : /^(zip|rar|7z|tar|gz)$/.test(e) ? 'file-archive' : /^(pdf|doc|docx|txt|rtf|xls|xlsx|ppt|pptx|md)$/.test(e) ? 'file-text' : 'file'; };
+function dayLabel(ts) { const d = new Date(ts * 1000), t = new Date(); const y = new Date(t - 864e5); return d.toDateString() === t.toDateString() ? 'النهارده' : d.toDateString() === y.toDateString() ? 'امبارح' : d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' }); }
+const hhmm = ts => new Date(ts * 1000).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+function renderChat() {
+  const el = $('#chatList'); if (!el || curPage !== 'chat') return;
+  const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+  if (!chat.length && !uploads.length) {
+    el.innerHTML = `<div class="chatEmpty">${ic('messages-square')}<p>ابعت نص أو لينك أو صور وملفات للكمبيوتر، وأي حاجة تتبعت من الكمبيوتر هتظهر هنا.</p></div>`;
+  } else {
+    let lastDay = '', html = '';
+    chat.forEach((m, i) => {
+      const dl = dayLabel(m.at); if (dl !== lastDay) { html += `<span class="day">${dl}</span>`; lastDay = dl; }
+      const me = m.from === 'phone', who = me ? '' : 'الكمبيوتر · ';
+      let body = '', acts = '';
+      if (m.kind === 'text') {
+        body = `<div class="bub">${linkify(m.text)}</div>`;
+        const u = urlIn(m.text);
+        acts = `<div class="bact">${u ? `<button data-open="${i}">${ic('external-link')}${me ? 'افتح على الكمبيوتر' : 'افتح'}</button>` : ''}<button data-copy="${i}">${ic('copy')}انسخ</button></div>`;
+      } else if (m.img) {
+        body = `<div class="bimg" data-view="${i}"><img loading="lazy" src="${fileUrl(m.id)}" alt=""></div>`;
+        acts = `<div class="bact"><button data-dl="${i}">${ic('download')}${me ? 'نزّل تاني' : 'احفظ على الموبايل'}</button></div>`;
+      } else {
+        body = `<div class="bfile"><span class="fi">${ic(fileIcon(m.name))}</span><span class="fn"><b>${esc(m.name)}</b><small>${fsize(m.size)}${me ? ' · في Downloads / Aswany Remote' : ''}</small></span></div>`;
+        acts = me ? '' : `<div class="bact"><button data-dl="${i}">${ic('download')}نزّل على الموبايل</button></div>`;
+      }
+      html += `<div class="msg ${me ? 'me' : 'pc'}">${body}${acts}<div class="meta">${who}${hhmm(m.at)}${me ? ' ✓' : ''}</div></div>`;
+    });
+    uploads.forEach(u => { html += `<div class="msg me"><div class="bfile"><span class="fi">${ic(fileIcon(u.name))}</span><span class="fn"><b>${esc(u.name)}</b><small>${u.err ? 'فشل الإرسال' : 'بيتبعت… ' + u.pct + '%'}</small><div class="upbar"><i style="width:${u.pct}%"></i></div></span></div></div>`; });
+    el.innerHTML = html;
   }
-  const name = op === 'off' ? 'تطفي الكمبيوتر' : 'تعمل ريستارت';
-  sheet(`<h2>متأكد إنك عايز ${name}؟</h2><p>أي شغل مش محفوظ ممكن يضيع.</p><div class="acts"><button class="btn alt" id="pNo">لأ</button><button class="btn" id="pOk">أيوه</button></div>`, el => {
-    tap($('#pNo', el), closeSheet); tap($('#pOk', el), () => { send({ t: 'pow', op, after: 5 }); closeSheet(); });
-  });
+  if (near || !el.dataset.init) { el.scrollTop = el.scrollHeight; el.dataset.init = 1; }
+  $$('[data-u]', el).forEach(a => tap(a, () => openUrl(a.dataset.u)));
+  $$('[data-open]', el).forEach(b => tap(b, () => { const m = chat[+b.dataset.open], u = urlIn(m.text); if (m.from === 'phone') { send({ t: 'open', url: u }); toast('اتفتح على الكمبيوتر'); } else openUrl(u); }));
+  $$('[data-copy]', el).forEach(b => tap(b, () => { const t = chat[+b.dataset.copy].text; lastClip = t; save('lastClip', t); copyText(t); }));
+  $$('[data-dl]', el).forEach(b => tap(b, () => { const m = chat[+b.dataset.dl]; dl(fileUrl(m.id, true), m.name); }));
+  $$('[data-view]', el).forEach(b => tap(b, () => viewImage(chat[+b.dataset.view])));
+  $$('img', el).forEach(img => img.addEventListener('load', () => { if (near) el.scrollTop = el.scrollHeight; }, { once: true }));
 }
-function onPow(m) {
-  if (m.op === 'cancel') { shutdownAt = 0; save('offAt', 0); toast(m.ok ? 'اتلغى' : 'مفيش إطفاء متجدول'); }
-  else if (m.op === 'off' && m.ok && m.after > 60) { shutdownAt = Date.now() + m.after * 1000; save('offAt', shutdownAt); toast('تمام، اتظبط'); }
-  else if (!m.ok) toast('الأمر ما اتنفذش');
-  if (curTab === 'more') { const i = $('#offInfo'); if (i) { const sc = $('#tab-more').scrollTop; renderMore(); $('#tab-more').scrollTop = sc; } }
+function viewImage(m) {
+  $('#viewerImg').src = fileUrl(m.id); $('#viewer').classList.remove('hidden');
+  const close = () => $('#viewer').classList.add('hidden');
+  pushLayer(close);
+  $('#viewerX').onclick = () => history.back();
+  $('#viewerSave').onclick = () => dl(fileUrl(m.id, true), m.name);
+}
+function openChat() {
+  unread = 0; drawBadge();
+  $('#chatSub').textContent = st.hi ? st.hi.name + ' · متصل' : '';
+  $('#chatList').dataset.init = '';
+  renderChat();
+  if (st.on) send({ t: 'chatlist', seq: chatSeq() });
+}
+$('#chatFiles').innerHTML = ic('folder-open'); $('#chatShot').innerHTML = ic('camera');
+$('#attach').innerHTML = ic('paperclip'); $('#chatSend').innerHTML = ic('send');
+$('#chatQuick').innerHTML = `<button class="chip" id="qClip">${ic('clipboard-paste')}ابعت الكليببورد</button><button class="chip" id="qGet">${ic('copy')}هات كليببورد الكمبيوتر</button><button class="chip" id="qShot">${ic('camera')}صوّر شاشة الكمبيوتر</button>`;
+tap($('#chatShot'), () => { send({ t: 'chatshot' }); toast('بيصوّر الشاشة...'); });
+tap($('#qShot'), () => { send({ t: 'chatshot' }); toast('بيصوّر الشاشة...'); });
+tap($('#qGet'), () => send({ t: 'clip', op: 'get' }));
+tap($('#qClip'), async () => {
+  let t = '';
+  try { t = (await nat('clipboardRead')).text || ''; } catch (e) { try { t = await navigator.clipboard.readText(); } catch (e2) {} }
+  if (!t) { toast('مفيش حاجة منسوخة على الموبايل'); return; }
+  send({ t: 'chat', s: t }); send({ t: 'clip', op: 'set', s: t, quiet: true });
+});
+tap($('#chatFiles'), () => { fsOpen = true; sheet('<div class="empty">...</div>'); send({ t: 'ls', path: load('fsLast', '') }); });
+tap($('#attach'), () => $('#filePick').click());
+const chatIn = $('#chatIn');
+chatIn.addEventListener('input', () => { chatIn.style.height = 'auto'; chatIn.style.height = Math.min(chatIn.scrollHeight, 120) + 'px'; });
+$('#composer').addEventListener('submit', e => { e.preventDefault(); sendChatText(); });
+tap($('#chatSend'), sendChatText);
+function sendChatText() {
+  const t = chatIn.value.trim(); if (!t || !st.on) return;
+  send({ t: 'chat', s: t }); chatIn.value = ''; chatIn.style.height = 'auto'; haptic(10);
 }
 $('#filePick').addEventListener('change', async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length || !st.on) return;
-  const prog = $('#upProg'); let done = 0;
   for (const f of files) {
+    const u = { name: f.name, pct: 0 }; uploads.push(u); renderChat();
     try {
       await new Promise((res, rej) => {
         const x = new XMLHttpRequest();
-        x.open('POST', `http://${st.pc.ip}:${st.pc.port || PORT}/upload?sid=${st.sid}&name=${encodeURIComponent(f.name)}`);
-        x.upload.onprogress = ev => { if (prog && ev.lengthComputable) prog.textContent = `بيبعت ${f.name} — ${Math.round(ev.loaded / ev.total * 100)}% (${done + 1}/${files.length})`; };
+        x.open('POST', `${base()}/upload?sid=${st.sid}&name=${encodeURIComponent(f.name)}`);
+        x.upload.onprogress = ev => { if (ev.lengthComputable) { u.pct = Math.round(ev.loaded / ev.total * 100); const now = Date.now(); if (!u.t || now - u.t > 250) { u.t = now; renderChat(); } } };
         x.onload = () => x.status === 200 ? res() : rej(new Error(x.status)); x.onerror = () => rej(new Error('net')); x.send(f);
       });
-      done++;
-    } catch (err) { toast('فشل إرسال ' + f.name); }
+      uploads.splice(uploads.indexOf(u), 1);
+    } catch (err) { u.err = true; renderChat(); setTimeout(() => { uploads.splice(uploads.indexOf(u), 1); renderChat(); }, 4000); toast('فشل إرسال ' + f.name); }
+    renderChat();
   }
-  if (prog) prog.textContent = `اتبعت ${done} من ${files.length} — في Downloads / Aswany Remote`;
-  if (done) { haptic(30); toast('الملفات وصلت الكمبيوتر'); }
+  haptic(30);
 });
 
 /* ---------- PC file browser ---------- */
 let fsOpen = false;
-const fsize = n => n > 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
 function renderFs(m) {
   if (!fsOpen || $('#sheetBg').classList.contains('hidden')) { fsOpen = false; return; }
   if (m.err && m.path) { toast(m.err); if (!$('#fsList')) send({ t: 'ls', path: '' }); return; }
@@ -966,12 +1306,41 @@ function renderFs(m) {
   const list = m.list || [];
   $('#sheet').innerHTML = `<h2>ملفات الكمبيوتر</h2><div class="fspath">${esc(m.path || 'اختار مكان')}</div>
     ${m.path ? `<button class="fsrow" data-up="1">${ic('arrow-up')}<span class="t">..</span></button>` : ''}
-    <div id="fsList">${list.map((e, i) => `<button class="fsrow" data-i="${i}">${ic(e.d ? 'folder-open' : 'download')}<span class="t">${esc(e.n)}</span>${e.d ? '' : `<small>${fsize(e.s)}</small>`}</button>`).join('') || '<div class="empty">الفولدر فاضي</div>'}</div>
+    <div id="fsList">${list.map((e, i) => `<button class="fsrow" data-i="${i}">${ic(e.d ? 'folder' : fileIcon(e.n))}<span class="t">${esc(e.n)}</span>${e.d ? '' : `<small>${fsize(e.s)}</small>`}</button>`).join('') || '<div class="empty">الفولدر فاضي</div>'}</div>
     ${m.more ? '<div class="empty">في ملفات أكتر — ادخل فولدر أصغر</div>' : ''}<div class="acts"><button class="btn alt" id="fsX">قفل</button></div>`;
   $('#sheet').scrollTop = 0;
   const up = $('#sheet [data-up]'); if (up) tap(up, () => send({ t: 'ls', path: m.parent || '' }));
-  $$('#fsList .fsrow').forEach(b => tap(b, () => { const e = list[+b.dataset.i]; if (e.d) send({ t: 'ls', path: e.p }); else { dl(`http://${st.pc.ip}:${st.pc.port || PORT}/file?sid=${st.sid}&path=${encodeURIComponent(e.p)}`, e.n); haptic(15); } }));
-  tap($('#fsX'), () => { fsOpen = false; closeSheet(); });
+  $$('#fsList .fsrow').forEach(b => tap(b, () => { const e = list[+b.dataset.i]; if (e.d) send({ t: 'ls', path: e.p }); else { dl(`${base()}/file?sid=${st.sid}&path=${encodeURIComponent(e.p)}`, e.n); haptic(15); } }));
+  tap($('#fsX'), closeSheet);
+}
+
+/* ---------- settings page ---------- */
+const sw = (id, on, title, sub) => `<button class="sw ${on ? 'on' : ''}" id="${id}"><span>${title}${sub ? `<small>${sub}</small>` : ''}</span><i class="tg"></i></button>`;
+function renderSettings() {
+  const el = $('#setBody'); const since = st.on ? '' : '';
+  el.innerHTML = `${updBanner}
+  <div class="card"><h3>${ic('laptop')}${esc(st.hi ? st.hi.name : '')}</h3>
+    <div class="kv"><span>العنوان</span><b dir="ltr">${esc(st.pc ? st.pc.ip : '')}</b></div><div class="kv"><span>النظام</span><b>${isMac() ? 'ماك' : 'ويندوز'}</b></div><div class="kv"><span>سرعة الاستجابة</span><b dir="ltr">${st.ping ? st.ping + ' ms' : '—'}</b></div>
+    <div class="row" style="margin-top:10px"><button class="btn alt block" id="dc">${ic('unplug')}اقطع الاتصال</button><button class="btn alt block" id="forget">${ic('trash-2')}انسى الكمبيوتر</button></div></div>
+  <div class="card"><h3>${ic('mouse-pointer-2')}الماوس</h3>
+    <div class="rng"><span>سرعة الماوس</span><input type="range" id="sSpeed" min="0.6" max="3.5" step="0.1" value="${S.speed}"></div>
+    <div class="rng"><span>سرعة السكرول</span><input type="range" id="sScroll" min="0.3" max="3" step="0.1" value="${S.scroll}"></div>
+    ${sw('oAccel', S.accel, 'تسارع الماوس', 'حركة سريعة = مسافة أكبر')}${sw('oNat', S.natural, 'سكرول طبيعي', 'المحتوى يمشي مع صباعك زي الموبايل')}${sw('oBtn', S.buttons, 'زراير الماوس تحت اللوحة')}${sw('oLefty', S.lefty, 'وضع الأشول', 'يعكس زراير الماوس وشريط السكرول')}${sw('oAirFlip', S.airFlip, 'اعكس اتجاه الماوس الهوائي', 'لو الماوس بيتحرك عكس حركة الموبايل')}</div>
+  ${NATIVE ? `<div class="card"><h3>${ic('smartphone')}الموبايل</h3>
+    ${sw('oVol', S.volkeys, 'زراير الصوت تتحكم في صوت الكمبيوتر', 'حتى والتطبيق في الخلفية')}${sw('oClip', S.clipSync, 'نسخ ولصق تلقائي', 'اللي تنسخه على الكمبيوتر يتنسخ على الموبايل، والعكس أول ما تفتح التطبيق')}
+    ${sw('oCall', S.callPause, 'وقّف الميديا لما يجيلي تليفون', 'ويندوز: إيقاف مؤقت · ماك: كتم الصوت')}${sw('oCallR', S.callResume, 'كمّل بعد المكالمة')}${sw('oHap', S.haptic, 'اهتزاز عند اللمس')}${sw('oAwk', S.awake, 'الشاشة تفضل منورة وأنا متصل')}</div>` : ''}
+  <div class="card"><h3>${ic('info')}عن التطبيق</h3><div class="kv"><span>الإصدار</span><b dir="ltr">1.${window.APP_BUILD || 0}</b></div>
+    <button class="ghost" id="outH">${ic('globe')}التحكم من برّه البيت</button><p class="note">Mustafa Alaswany · mustafaalaswany.com</p></div>`;
+  tap($('#dc'), () => { userLeft = true; disconnect(); });
+  tap($('#forget'), () => { if (st.hi) { delete pcs[st.hi.id]; save('pcs', pcs); } userLeft = true; disconnect(); toast('اتمسح — هتحتاج كود ربط جديد المرة الجاية'); });
+  tap($('#outH'), outsideHelp);
+  $('#sSpeed').addEventListener('input', e => { S.speed = +e.target.value; saveS(); });
+  $('#sScroll').addEventListener('input', e => { S.scroll = +e.target.value; saveS(); });
+  const tog = (id, key, after) => { const b = $(id); if (b) tap(b, () => { S[key] = !S[key]; saveS(); b.classList.toggle('on', S[key]); if (after) after(); }); };
+  tog('#oAccel', 'accel'); tog('#oNat', 'natural'); tog('#oBtn', 'buttons', padHint); tog('#oLefty', 'lefty', padHint); tog('#oAirFlip', 'airFlip');
+  tog('#oVol', 'volkeys', nativeState); tog('#oClip', 'clipSync', () => { send({ t: 'sync', on: !!S.clipSync }); pushPhoneClip(); });
+  tog('#oCall', 'callPause', callWatch); tog('#oCallR', 'callResume', callWatch); tog('#oHap', 'haptic'); tog('#oAwk', 'awake', nativeState);
+  if ($('#updBtn')) tap($('#updBtn'), installUpdate);
 }
 function callWatch() { nat('watchCalls', { on: !!S.callPause, resume: !!S.callResume }).then(r => { if (S.callPause && r && r.granted === false) toast('اسمح للتطبيق بإذن «الهاتف» عشان يعرف إن في مكالمة'); }).catch(() => {}); }
 if (NATIVE && S.callPause) callWatch();
@@ -984,16 +1353,16 @@ function checkAppUpdate() {
   fetch(PAGES + 'version.json?t=' + Date.now()).then(r => r.json()).then(v => {
     if (v.build > (window.APP_BUILD || 0)) {
       updBanner = `<div class="banner">${ic('download')}في تحديث جديد للتطبيق<button class="btn" id="updBtn">حدّث</button></div>`;
-      if (curTab === 'more') renderMore();
-      updStarted = true; installUpdate(); // downloads, then Android asks to confirm the install
+      if (curPage === 'settings') renderSettings();
+      updStarted = true; installUpdate();
     }
   }).catch(() => {});
 }
 checkAppUpdate(); setInterval(checkAppUpdate, 3600000);
 
 /* ---------- boot ---------- */
-renderTools();
-document.addEventListener('contextmenu', e => { if (!e.target.closest('input,textarea')) e.preventDefault(); });
-if (WEB) { $('#manual').classList.add('hidden'); $('#rescan').classList.add('hidden'); $('#scanLabel').textContent = 'بيتصل...'; webConnect(); }
-else { showConnect(); }
+document.addEventListener('contextmenu', e => { if (!e.target.closest('input,textarea,.bub')) e.preventDefault(); });
+padHint();
+if (WEB) { ['#manual', '#rescan', '#qrBtn', '#wolList', '#getPc'].forEach(s => $(s).classList.add('hidden')); $('#scanLabel').textContent = 'بيتصل...'; webConnect(); }
+else showConnect();
 })();

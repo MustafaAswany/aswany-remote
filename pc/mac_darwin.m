@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <WebKit/WebKit.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #include <mach/mach.h>
 #include <sys/sysctl.h>
 #include <math.h>
@@ -190,9 +191,62 @@ void mac_media(int key) {
     }
 }
 
-int mac_shot(int maxW, unsigned char **out, int *ow, int *oh, double *l, double *t, double *sw, double *sh, double *cx, double *cy) {
+// ScreenCaptureKit (macOS 14+) sees every window, including video and GPU content.
+static SCShareableContent *gSCContent API_AVAILABLE(macos(12.3));
+static double gSCAt;
+
+static CGImageRef sckCapture(CGDirectDisplayID did, int tw, int th) API_AVAILABLE(macos(14.0)) {
+    __block SCShareableContent *content = nil;
+    @synchronized([NSApplication class]) {
+        if (gSCContent && nowSec() - gSCAt < 5) content = gSCContent;
+    }
+    if (!content) {
+        dispatch_semaphore_t s1 = dispatch_semaphore_create(0);
+        [SCShareableContent getShareableContentExcludingDesktopWindows:NO onScreenWindowsOnly:YES completionHandler:^(SCShareableContent *c, NSError *e) {
+            content = c;
+            dispatch_semaphore_signal(s1);
+        }];
+        if (dispatch_semaphore_wait(s1, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0 || !content) return NULL;
+        @synchronized([NSApplication class]) {
+            gSCContent = content;
+            gSCAt = nowSec();
+        }
+    }
+    SCDisplay *disp = nil;
+    for (SCDisplay *x in content.displays)
+        if (x.displayID == did) disp = x;
+    if (!disp) return NULL;
+    SCContentFilter *f = [[SCContentFilter alloc] initWithDisplay:disp excludingWindows:@[]];
+    SCStreamConfiguration *cfg = [SCStreamConfiguration new];
+    cfg.width = tw;
+    cfg.height = th;
+    cfg.showsCursor = NO;
+    __block CGImageRef out = NULL;
+    dispatch_semaphore_t s2 = dispatch_semaphore_create(0);
+    [SCScreenshotManager captureImageWithFilter:f configuration:cfg completionHandler:^(CGImageRef img, NSError *e) {
+        if (img) out = CGImageRetain(img);
+        dispatch_semaphore_signal(s2);
+    }];
+    if (dispatch_semaphore_wait(s2, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) != 0) return NULL;
+    return out;
+}
+
+int mac_shot(int maxW, int mon, unsigned char **out, int *ow, int *oh, double *l, double *t, double *sw, double *sh, double *cx, double *cy, int *idx, int *count) {
     CGPoint p = curPos();
-    CGDirectDisplayID d = displayAt(p);
+    CGDirectDisplayID list[16];
+    uint32_t n = 0;
+    CGGetActiveDisplayList(16, list, &n);
+    // sort screens left to right
+    for (uint32_t a = 0; a < n; a++)
+        for (uint32_t b = a + 1; b < n; b++)
+            if (CGDisplayBounds(list[b]).origin.x < CGDisplayBounds(list[a]).origin.x) {
+                CGDirectDisplayID tmp = list[a]; list[a] = list[b]; list[b] = tmp;
+            }
+    CGDirectDisplayID d = (mon >= 1 && mon <= (int)n) ? list[mon - 1] : displayAt(p);
+    *count = (int)n;
+    *idx = 0;
+    for (uint32_t a = 0; a < n; a++)
+        if (list[a] == d) *idx = (int)a + 1;
     CGRect r = CGDisplayBounds(d);
     *l = r.origin.x;
     *t = r.origin.y;
@@ -201,16 +255,21 @@ int mac_shot(int maxW, unsigned char **out, int *ow, int *oh, double *l, double 
     *cx = p.x - r.origin.x;
     *cy = p.y - r.origin.y;
     if (!CGPreflightScreenCaptureAccess()) return -2;
-    CGImageRef img = CGDisplayCreateImage(d);
-    if (!img) return -1;
-    size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
-    if (w == 0 || h == 0) {
-        CGImageRelease(img);
-        return -1;
+    size_t pw = CGDisplayPixelsWide(d), ph = CGDisplayPixelsHigh(d);
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(d);
+    if (mode) {
+        pw = CGDisplayModeGetPixelWidth(mode);
+        ph = CGDisplayModeGetPixelHeight(mode);
+        CGDisplayModeRelease(mode);
     }
-    int tw = (int)w > maxW ? maxW : (int)w;
-    int th = (int)((double)h * tw / w);
+    if (pw == 0 || ph == 0) return -1;
+    int tw = (int)pw > maxW ? maxW : (int)pw;
+    int th = (int)((double)ph * tw / pw);
     if (th < 1) th = 1;
+    CGImageRef img = NULL;
+    if (@available(macOS 14.0, *)) img = sckCapture(d, tw, th);
+    if (!img) img = CGDisplayCreateImage(d);
+    if (!img) return -1;
     unsigned char *buf = malloc((size_t)tw * th * 4);
     if (!buf) {
         CGImageRelease(img);

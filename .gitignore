@@ -7,3 +7,4 @@ pc/*.exe
 pc/*.syso
 site-out/
 *.jks
+design/

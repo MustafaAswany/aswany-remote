@@ -54,6 +54,7 @@ var (
 	pLockWorkStation     = user32.NewProc("LockWorkStation")
 	pClipSeq             = user32.NewProc("GetClipboardSequenceNumber")
 	pFindWindow          = user32.NewProc("FindWindowW")
+	pEnumDisplayMonitors = user32.NewProc("EnumDisplayMonitors")
 	pSetDpiCtx           = user32.NewProc("SetProcessDpiAwarenessContext")
 	pSetDPIAware         = user32.NewProc("SetProcessDPIAware")
 
@@ -320,11 +321,43 @@ type bitmapInfoHeader struct {
 
 var shotMu sync.Mutex
 
-func beShot(maxW, q int) ([]byte, ShotInfo, error) {
+var (
+	monEnumMu sync.Mutex
+	monEnum   []rect
+	monCb     = syscall.NewCallback(func(h, hdc, lprc, lp uintptr) uintptr {
+		monEnum = append(monEnum, *(*rect)(unsafe.Pointer(lprc)))
+		return 1
+	})
+)
+
+func monitorList() []rect {
+	monEnumMu.Lock()
+	defer monEnumMu.Unlock()
+	monEnum = nil
+	pEnumDisplayMonitors.Call(0, 0, monCb, 0)
+	out := append([]rect(nil), monEnum...)
+	sort.Slice(out, func(i, j int) bool { return out[i].l < out[j].l || (out[i].l == out[j].l && out[i].t < out[j].t) })
+	return out
+}
+
+// beShot captures one monitor: mon 0 follows the mouse, 1..n picks a screen.
+func beShot(maxW, q, mon int) ([]byte, ShotInfo, error) {
 	shotMu.Lock()
 	defer shotMu.Unlock()
 	var info ShotInfo
-	m := curMonitor()
+	list := monitorList()
+	var m rect
+	if mon >= 1 && mon <= len(list) {
+		m = list[mon-1]
+	} else {
+		m = curMonitor()
+	}
+	info.Count = len(list)
+	for i, r := range list {
+		if r == m {
+			info.Mon = i + 1
+		}
+	}
 	lastMonMu.Lock()
 	lastMon = m
 	lastMonMu.Unlock()
@@ -338,7 +371,7 @@ func beShot(maxW, q int) ([]byte, ShotInfo, error) {
 	}
 	th := sh * tw / sw
 	cx, cy := beCursor()
-	info = ShotInfo{SW: sw, SH: sh, CX: cx - int(m.l), CY: cy - int(m.t), W: tw, H: th}
+	info.SW, info.SH, info.CX, info.CY, info.W, info.H = sw, sh, cx-int(m.l), cy-int(m.t), tw, th
 
 	hdc, _, _ := pGetDC.Call(0)
 	if hdc == 0 {
@@ -354,7 +387,7 @@ func beShot(maxW, q int) ([]byte, ShotInfo, error) {
 	defer pDeleteObject.Call(bmp)
 	old, _, _ := pSelectObject.Call(mem, bmp)
 	pSetStretchBltMode.Call(mem, 4)
-	r, _, _ := pStretchBlt.Call(mem, 0, 0, uintptr(tw), uintptr(th), hdc, uintptr(m.l), uintptr(m.t), uintptr(sw), uintptr(sh), 0x00CC0020)
+	r, _, _ := pStretchBlt.Call(mem, 0, 0, uintptr(tw), uintptr(th), hdc, uintptr(m.l), uintptr(m.t), uintptr(sw), uintptr(sh), 0x00CC0020|0x40000000) // SRCCOPY | CAPTUREBLT
 	pSelectObject.Call(mem, old)
 	if r == 0 {
 		return nil, info, errors.New("StretchBlt failed")
@@ -502,8 +535,23 @@ func bePower(op string, after int) error {
 	return nil
 }
 
-// beOpenUI shows the settings page in its own app window (Edge app mode), not a browser tab.
+func beReveal(p string) {
+	c := exec.Command("explorer.exe")
+	c.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + p + `"`}
+	c.Start()
+}
+
+// beOpenUI shows the app window (Edge app mode), or brings it to the front if it is open.
 func beOpenUI(u string) {
+	if h, _, _ := pFindWindow.Call(uintptr(unsafe.Pointer(u16("Chrome_WidgetWin_1"))), uintptr(unsafe.Pointer(u16("Aswany Remote")))); h != 0 {
+		if ic, _, _ := pIsIconic.Call(h); ic != 0 {
+			pShowWindow.Call(h, 9)
+		}
+		beKey("alt", true)
+		beKey("alt", false)
+		pSetForegroundWindow.Call(h)
+		return
+	}
 	var edge string
 	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
 		p := filepath.Join(base, `Microsoft\Edge\Application\msedge.exe`)

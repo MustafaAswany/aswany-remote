@@ -13,7 +13,7 @@ const mf = path.join(root, 'AndroidManifest.xml');
 let m = fs.readFileSync(mf, 'utf8');
 const must = (cond, what) => { if (!cond) { console.error('patch failed: ' + what); process.exit(1); } };
 if (!m.includes('usesCleartextTraffic')) { must(m.includes('<application'), 'application tag'); m = m.replace('<application', '<application\n        android:usesCleartextTraffic="true"'); }
-if (!m.includes('screenOrientation')) { must(/<activity\b/.test(m), 'activity tag'); m = m.replace(/<activity\b/, '<activity\n            android:screenOrientation="portrait"\n            android:windowSoftInputMode="adjustResize"'); }
+if (!m.includes('windowSoftInputMode')) { must(/<activity\b/.test(m), 'activity tag'); m = m.replace(/<activity\b/, '<activity\n            android:windowSoftInputMode="adjustResize"'); }
 if (!m.includes('android.intent.action.SEND"')) {
   must(m.includes('</activity>'), 'activity end');
   m = m.replace('</activity>', `    <intent-filter>
@@ -28,6 +28,8 @@ if (!m.includes('android.intent.action.SEND"')) {
             </intent-filter>
         </activity>
 
+        <service android:name=".VolumeService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
+
         <receiver android:name=".WidgetProvider" android:exported="true" android:label="Aswany Remote">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
@@ -41,7 +43,7 @@ if (!m.includes('android.hardware.camera')) {
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 </manifest>`);
 }
-for (const p of ['VIBRATE', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'INTERNET', 'CAMERA', 'READ_PHONE_STATE', 'REQUEST_INSTALL_PACKAGES']) {
+for (const p of ['VIBRATE', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'INTERNET', 'CAMERA', 'READ_PHONE_STATE', 'REQUEST_INSTALL_PACKAGES', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'POST_NOTIFICATIONS']) {
   if (!m.includes(`android.permission.${p}"`)) m = m.replace('</manifest>', `    <uses-permission android:name="android.permission.${p}" />\n</manifest>`);
 }
 fs.writeFileSync(mf, m);

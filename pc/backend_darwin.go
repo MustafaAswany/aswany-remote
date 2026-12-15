@@ -4,7 +4,7 @@ package main
 
 /*
 #cgo CFLAGS: -x objective-c -fobjc-arc -mmacosx-version-min=11.0 -Wno-deprecated-declarations
-#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework ApplicationServices -framework CoreGraphics -mmacosx-version-min=11.0
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -weak_framework ScreenCaptureKit -framework ApplicationServices -framework CoreGraphics -mmacosx-version-min=11.0
 #include <stdlib.h>
 #include "mac_darwin.h"
 */
@@ -194,7 +194,7 @@ func beClipSet(s string) bool {
 var shotMu sync.Mutex
 var screenAsked bool
 
-func beShot(maxW, q int) ([]byte, ShotInfo, error) {
+func beShot(maxW, q, mon int) ([]byte, ShotInfo, error) {
 	shotMu.Lock()
 	defer shotMu.Unlock()
 	var info ShotInfo
@@ -204,11 +204,12 @@ func beShot(maxW, q int) ([]byte, ShotInfo, error) {
 	var buf *C.uchar
 	var w, h C.int
 	var l, t, sw, sh, cx, cy C.double
-	r := C.mac_shot(C.int(maxW), &buf, &w, &h, &l, &t, &sw, &sh, &cx, &cy)
+	var idx, count C.int
+	r := C.mac_shot(C.int(maxW), C.int(mon), &buf, &w, &h, &l, &t, &sw, &sh, &cx, &cy, &idx, &count)
 	monMu.Lock()
 	monL, monT, monW, monH, monSet = float64(l), float64(t), float64(sw), float64(sh), true
 	monMu.Unlock()
-	info = ShotInfo{SW: int(sw), SH: int(sh), CX: int(cx), CY: int(cy)}
+	info = ShotInfo{SW: int(sw), SH: int(sh), CX: int(cx), CY: int(cy), Mon: int(idx), Count: int(count)}
 	if r == -2 {
 		if !screenAsked {
 			screenAsked = true
@@ -327,6 +328,8 @@ func bePower(op string, after int) error {
 }
 
 func beOpen(target string) error { return exec.Command("open", target).Start() }
+
+func beReveal(p string) { exec.Command("open", "-R", p).Start() }
 
 // beOpenUI shows the settings page in the app's own window.
 func beOpenUI(u string) {

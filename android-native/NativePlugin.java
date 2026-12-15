@@ -250,20 +250,83 @@ public class NativePlugin extends Plugin {
 
     // ---------- downloads, updates ----------
 
+    /** Saves a file from the computer into the phone's Downloads (streams it, works with plain http). */
     @PluginMethod
-    public void download(PluginCall call) {
+    public void download(final PluginCall call) {
+        final String url = call.getString("url", "");
+        final String name = call.getString("name", "file").replaceAll("[\\\\/:*?\"<>|]", "_");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                java.net.HttpURLConnection c = null;
+                try {
+                    c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(60000);
+                    if (c.getResponseCode() != 200) throw new Exception("http " + c.getResponseCode());
+                    String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(android.webkit.MimeTypeMap.getFileExtensionFromUrl(name.replace(" ", "_")).toLowerCase());
+                    if (mime == null) mime = c.getContentType() != null ? c.getContentType().split(";")[0] : "application/octet-stream";
+                    android.net.Uri out;
+                    java.io.OutputStream os;
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        android.content.ContentValues v = new android.content.ContentValues();
+                        v.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+                        v.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, mime);
+                        v.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/Aswany Remote");
+                        out = getContext().getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                        if (out == null) throw new Exception("insert");
+                        os = getContext().getContentResolver().openOutputStream(out);
+                    } else {
+                        java.io.File dir = new java.io.File(getContext().getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS), "Aswany Remote");
+                        dir.mkdirs();
+                        java.io.File f = new java.io.File(dir, name);
+                        os = new java.io.FileOutputStream(f);
+                        out = androidx.core.content.FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+                    }
+                    java.io.InputStream in = c.getInputStream();
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+                    os.close();
+                    in.close();
+                    JSObject r = new JSObject();
+                    r.put("uri", out.toString());
+                    r.put("mime", mime);
+                    call.resolve(r);
+                } catch (Exception e) {
+                    call.reject("download failed");
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        }).start();
+    }
+
+    @PluginMethod
+    public void openFile(PluginCall call) {
         try {
-            String name = call.getString("name", "file");
-            android.app.DownloadManager.Request rq = new android.app.DownloadManager.Request(android.net.Uri.parse(call.getString("url", "")));
-            rq.setTitle(name);
-            rq.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            rq.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
-            android.app.DownloadManager dm = (android.app.DownloadManager) getContext().getSystemService(Context.DOWNLOAD_SERVICE);
-            dm.enqueue(rq);
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            i.setDataAndType(android.net.Uri.parse(call.getString("uri", "")), call.getString("mime", "*/*"));
+            i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            getActivity().startActivity(android.content.Intent.createChooser(i, "افتح بـ"));
             call.resolve();
         } catch (Exception e) {
-            call.reject("download failed");
+            call.reject("no app");
         }
+    }
+
+    @PluginMethod
+    public void volumeSession(PluginCall call) {
+        if (call.getBoolean("on", false)) VolumeService.start(getContext().getApplicationContext(), call.getInt("vol", 50), call.getString("name", ""));
+        else VolumeService.stop(getContext().getApplicationContext());
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void setRemoteVolume(PluginCall call) {
+        int v = call.getInt("vol", -1);
+        if (v >= 0) VolumeService.setVolume(v);
+        call.resolve();
     }
 
     /** Downloads the new APK and opens Android's installer (Android always asks the user to confirm). */
