@@ -148,6 +148,264 @@ public class NativePlugin extends Plugin {
         }
     }
 
+    // ---------- share target ----------
+
+    private static String sharedText = null;
+    private static final ArrayList<android.net.Uri> sharedUris = new ArrayList<android.net.Uri>();
+
+    /** Remembers what another app shared with us. Returns true if the intent was a share. */
+    public static synchronized boolean takeShare(android.content.Intent in) {
+        if (in == null || in.getAction() == null) return false;
+        if ((in.getFlags() & android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return false;
+        String a = in.getAction();
+        try {
+            if (android.content.Intent.ACTION_SEND.equals(a)) {
+                android.net.Uri u = in.getParcelableExtra(android.content.Intent.EXTRA_STREAM);
+                if (u != null) {
+                    sharedUris.add(u);
+                } else {
+                    CharSequence t = in.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT);
+                    if (t != null) sharedText = t.toString();
+                }
+            } else if (android.content.Intent.ACTION_SEND_MULTIPLE.equals(a)) {
+                ArrayList<android.net.Uri> l = in.getParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM);
+                if (l != null) sharedUris.addAll(l);
+            } else {
+                return false;
+            }
+        } catch (Exception e) {
+            return false;
+        }
+        in.setAction(android.content.Intent.ACTION_MAIN);
+        return true;
+    }
+
+    @PluginMethod
+    public void getShared(PluginCall call) {
+        JSObject r = new JSObject();
+        synchronized (NativePlugin.class) {
+            r.put("text", sharedText == null ? "" : sharedText);
+            r.put("files", sharedUris.size());
+            sharedText = null;
+        }
+        call.resolve(r);
+    }
+
+    private String displayName(android.net.Uri u) {
+        String name = null;
+        try {
+            android.database.Cursor c = getContext().getContentResolver().query(u, new String[] { android.provider.OpenableColumns.DISPLAY_NAME }, null, null, null);
+            if (c != null) {
+                if (c.moveToFirst()) name = c.getString(0);
+                c.close();
+            }
+        } catch (Exception ignored) {}
+        if (name == null || name.isEmpty()) name = u.getLastPathSegment();
+        if (name == null || name.isEmpty()) name = "file";
+        return name;
+    }
+
+    /** Streams the shared files straight to the PC's /upload endpoint. */
+    @PluginMethod
+    public void uploadShared(final PluginCall call) {
+        final String base = call.getString("base", "");
+        final String sid = call.getString("sid", "");
+        final ArrayList<android.net.Uri> list;
+        synchronized (NativePlugin.class) {
+            list = new ArrayList<android.net.Uri>(sharedUris);
+            sharedUris.clear();
+        }
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                int sent = 0;
+                for (android.net.Uri u : list) {
+                    java.net.HttpURLConnection c = null;
+                    try {
+                        String url = base + "/upload?sid=" + sid + "&name=" + java.net.URLEncoder.encode(displayName(u), "UTF-8").replace("+", "%20");
+                        c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                        c.setRequestMethod("POST");
+                        c.setDoOutput(true);
+                        c.setChunkedStreamingMode(65536);
+                        c.setConnectTimeout(5000);
+                        java.io.InputStream in = getContext().getContentResolver().openInputStream(u);
+                        java.io.OutputStream out = c.getOutputStream();
+                        byte[] buf = new byte[65536];
+                        int n;
+                        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        out.close();
+                        in.close();
+                        if (c.getResponseCode() == 200) sent++;
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (c != null) c.disconnect();
+                    }
+                }
+                JSObject r = new JSObject();
+                r.put("sent", sent);
+                call.resolve(r);
+            }
+        }).start();
+    }
+
+    // ---------- downloads, updates ----------
+
+    @PluginMethod
+    public void download(PluginCall call) {
+        try {
+            String name = call.getString("name", "file");
+            android.app.DownloadManager.Request rq = new android.app.DownloadManager.Request(android.net.Uri.parse(call.getString("url", "")));
+            rq.setTitle(name);
+            rq.setNotificationVisibility(android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            rq.setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, name);
+            android.app.DownloadManager dm = (android.app.DownloadManager) getContext().getSystemService(Context.DOWNLOAD_SERVICE);
+            dm.enqueue(rq);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("download failed");
+        }
+    }
+
+    /** Downloads the new APK and opens Android's installer (Android always asks the user to confirm). */
+    @PluginMethod
+    public void installUpdate(final PluginCall call) {
+        final String url = call.getString("url", "");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    java.io.File f = new java.io.File(getContext().getCacheDir(), "AswanyRemote-update.apk");
+                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(30000);
+                    if (c.getResponseCode() != 200) throw new Exception("http");
+                    java.io.InputStream in = c.getInputStream();
+                    java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+                    byte[] buf = new byte[65536];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    out.close();
+                    in.close();
+                    c.disconnect();
+                    if (f.length() < 500000) throw new Exception("too small");
+                    android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+                    android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+                    i.setDataAndType(uri, "application/vnd.android.package-archive");
+                    i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    getActivity().startActivity(i);
+                    call.resolve();
+                } catch (Exception e) {
+                    call.reject("update failed");
+                }
+            }
+        }).start();
+    }
+
+    // ---------- widget target, Wake-on-LAN, calls ----------
+
+    @PluginMethod
+    public void saveTarget(PluginCall call) {
+        getContext().getSharedPreferences(Cmd.PREFS, Context.MODE_PRIVATE).edit()
+            .putString("ip", call.getString("ip", ""))
+            .putInt("port", call.getInt("port", 8765))
+            .putString("id", call.getString("id", ""))
+            .putString("token", call.getString("token", ""))
+            .putString("pcid", call.getString("pcid", ""))
+            .putString("name", call.getString("name", ""))
+            .apply();
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void wol(final PluginCall call) {
+        final JSArray macs = call.getArray("macs", new JSArray());
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                DatagramSocket sock = null;
+                try {
+                    sock = new DatagramSocket();
+                    sock.setBroadcast(true);
+                    for (int m = 0; m < macs.length(); m++) {
+                        String[] parts = macs.getString(m).split("[:-]");
+                        if (parts.length != 6) continue;
+                        byte[] pkt = new byte[102];
+                        for (int i = 0; i < 6; i++) pkt[i] = (byte) 0xff;
+                        for (int r = 1; r <= 16; r++) for (int i = 0; i < 6; i++) pkt[r * 6 + i] = (byte) Integer.parseInt(parts[i], 16);
+                        for (int round = 0; round < 3; round++) {
+                            for (InetAddress t : Cmd.broadcasts()) {
+                                try {
+                                    sock.send(new DatagramPacket(pkt, pkt.length, t, 9));
+                                    sock.send(new DatagramPacket(pkt, pkt.length, t, 7));
+                                } catch (Exception ignored) {}
+                            }
+                        }
+                    }
+                    call.resolve();
+                } catch (Exception e) {
+                    call.reject("wol failed");
+                } finally {
+                    if (sock != null) sock.close();
+                }
+            }
+        }).start();
+    }
+
+    private static android.telephony.PhoneStateListener callListener = null;
+    private static boolean callPaused = false;
+
+    /** Starts watching for phone calls if the user turned the option on and granted the permission. */
+    @SuppressWarnings("deprecation")
+    public static void ensureCalls(final Context app) {
+        final android.content.SharedPreferences p = app.getSharedPreferences(Cmd.PREFS, Context.MODE_PRIVATE);
+        if (!p.getBoolean("callPause", false) || callListener != null) return;
+        if (androidx.core.content.ContextCompat.checkSelfPermission(app, android.Manifest.permission.READ_PHONE_STATE) != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+            @Override
+            public void run() {
+                if (callListener != null) return;
+                try {
+                    callListener = new android.telephony.PhoneStateListener() {
+                        @Override
+                        public void onCallStateChanged(int state, String number) {
+                            if (!p.getBoolean("callPause", false)) return;
+                            if (state != android.telephony.TelephonyManager.CALL_STATE_IDLE) {
+                                if (!callPaused) {
+                                    callPaused = true;
+                                    Cmd.sendAsync(app, "{\"t\":\"pause\",\"on\":true}");
+                                }
+                            } else if (callPaused) {
+                                callPaused = false;
+                                if (p.getBoolean("callResume", false)) Cmd.sendAsync(app, "{\"t\":\"pause\",\"on\":false}");
+                            }
+                        }
+                    };
+                    android.telephony.TelephonyManager tm = (android.telephony.TelephonyManager) app.getSystemService(Context.TELEPHONY_SERVICE);
+                    tm.listen(callListener, android.telephony.PhoneStateListener.LISTEN_CALL_STATE);
+                } catch (Exception e) {
+                    callListener = null;
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void watchCalls(PluginCall call) {
+        boolean on = call.getBoolean("on", false);
+        getContext().getSharedPreferences(Cmd.PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean("callPause", on)
+            .putBoolean("callResume", call.getBoolean("resume", false))
+            .apply();
+        boolean granted = androidx.core.content.ContextCompat.checkSelfPermission(getContext(), android.Manifest.permission.READ_PHONE_STATE) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        if (on && !granted) {
+            androidx.core.app.ActivityCompat.requestPermissions(getActivity(), new String[] { android.Manifest.permission.READ_PHONE_STATE }, 7001);
+        }
+        ensureCalls(getContext().getApplicationContext());
+        JSObject r = new JSObject();
+        r.put("granted", granted);
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void setVolumeKeys(PluginCall call) {
         volumeKeys = call.getBoolean("on", false);

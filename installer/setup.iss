@@ -8,7 +8,8 @@ AppName=Aswany Remote
 AppVersion={#AppVer}
 AppPublisher=Mustafa Alaswany
 AppPublisherURL=https://mustafaalaswany.com
-DefaultDirName={autopf}\Aswany Remote
+DefaultDirName={commonappdata}\Aswany Remote
+UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 DisableDirPage=yes
 PrivilegesRequired=admin
@@ -23,8 +24,15 @@ WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 CloseApplications=no
 
+[Dirs]
+; Writable by the user so the program can update itself silently.
+Name: "{app}"; Permissions: users-modify
+
+[InstallDelete]
+Type: filesandordirs; Name: "{autopf}\Aswany Remote"
+
 [Files]
-Source: "..\pc\AswanyRemote.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\pc\AswanyRemote.exe"; DestDir: "{app}"; Flags: ignoreversion; Permissions: users-modify
 
 [Icons]
 Name: "{autoprograms}\Aswany Remote"; Filename: "{app}\AswanyRemote.exe"

@@ -7,8 +7,6 @@ import (
 	"errors"
 	"image"
 	"image/jpeg"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,6 +52,8 @@ var (
 	pGetWindowLongPtr    = user32.NewProc("GetWindowLongPtrW")
 	pPostMessage         = user32.NewProc("PostMessageW")
 	pLockWorkStation     = user32.NewProc("LockWorkStation")
+	pClipSeq             = user32.NewProc("GetClipboardSequenceNumber")
+	pFindWindow          = user32.NewProc("FindWindowW")
 	pSetDpiCtx           = user32.NewProc("SetProcessDpiAwarenessContext")
 	pSetDPIAware         = user32.NewProc("SetProcessDPIAware")
 
@@ -118,6 +118,9 @@ type monitorInfo struct {
 const realBackend = true
 
 func beInit() {
+	if exe, err := os.Executable(); err == nil {
+		os.Remove(exe + ".old")
+	}
 	if pSetDpiCtx.Find() == nil {
 		r, _, _ := pSetDpiCtx.Call(^uintptr(3)) // PER_MONITOR_AWARE_V2
 		if r != 0 {
@@ -633,8 +636,9 @@ func beAutostartSet(on bool) {
 // beSingleInstance returns false when another copy is already running.
 func beSingleInstance() bool {
 	n, _ := syscall.UTF16PtrFromString("AswanyRemoteSingleInstance")
-	_, _, err := pCreateMutex.Call(0, 0, uintptr(unsafe.Pointer(n)))
+	h, _, err := pCreateMutex.Call(0, 0, uintptr(unsafe.Pointer(n)))
 	if en, ok := err.(syscall.Errno); ok && en == 183 {
+		pCloseHandle.Call(h)
 		return false
 	}
 	return true
@@ -651,24 +655,59 @@ func beZoom(d int) {
 func bePerm() map[string]bool { return map[string]bool{} }
 func beOpenPerm(string)       {}
 
-func beSelfUpdate() error {
-	cl := http.Client{Timeout: 5 * time.Minute}
-	resp, err := cl.Get(pagesURL + "AswanyRemote-Setup.exe")
-	if err != nil {
-		return err
+func beAutoUpdateOK() bool { return true }
+
+func beClipSeq() uint32 {
+	r, _, _ := pClipSeq.Call()
+	return uint32(r)
+}
+
+// bePauseMedia pauses (or resumes) whatever is playing, without toggling.
+func bePauseMedia(on bool) {
+	cmd := uintptr(46) // APPCOMMAND_MEDIA_PLAY
+	if on {
+		cmd = 47 // APPCOMMAND_MEDIA_PAUSE
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return errors.New("download failed")
+	h, _, _ := pFindWindow.Call(uintptr(unsafe.Pointer(u16("Shell_TrayWnd"))), 0)
+	if h != 0 {
+		pPostMessage.Call(h, 0x0319, 0, cmd<<16)
+	}
+}
+
+func looksLikeExe(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 2)
+	f.Read(b)
+	fi, _ := f.Stat()
+	return string(b) == "MZ" && fi != nil && fi.Size() > 1<<20
+}
+
+// beSelfUpdate swaps the exe in place and restarts; falls back to the installer.
+func beSelfUpdate() error {
+	exe, err := os.Executable()
+	if err == nil {
+		tmp, old := exe+".new", exe+".old"
+		if httpDownload(pagesURL+"AswanyRemote.exe", tmp) == nil && looksLikeExe(tmp) {
+			os.Remove(old)
+			if os.Rename(exe, old) == nil {
+				if os.Rename(tmp, exe) == nil {
+					if exec.Command(exe, "--tray", "--wait").Start() == nil {
+						trayRemove()
+						os.Exit(0)
+					}
+				}
+				os.Remove(exe)
+				os.Rename(old, exe)
+			}
+		}
+		os.Remove(tmp)
 	}
 	p := filepath.Join(os.TempDir(), "AswanyRemote-Setup.exe")
-	f, err := os.Create(p)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, resp.Body)
-	f.Close()
-	if err != nil {
+	if err := httpDownload(pagesURL+"AswanyRemote-Setup.exe", p); err != nil {
 		return err
 	}
 	return exec.Command(p, "/SILENT").Start()

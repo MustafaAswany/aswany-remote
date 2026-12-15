@@ -477,6 +477,27 @@ func beSelfUpdate() error {
 	return c.Start()
 }
 
+func beClipSeq() uint32 { return uint32(C.mac_clip_count()) }
+
+// bePauseMedia: macOS has no "pause only" key, so mute the sound during a call instead.
+func bePauseMedia(on bool) {
+	v := "false"
+	if on {
+		v = "true"
+	}
+	go osa("set volume output muted " + v)
+}
+
+// Updates keep the Mac permissions only when the app has a stable signature.
+func beAutoUpdateOK() bool {
+	exe, err := os.Executable()
+	if err != nil {
+		return false
+	}
+	out, _ := exec.Command("codesign", "-dv", exe).CombinedOutput()
+	return len(out) > 0 && !strings.Contains(string(out), "Signature=adhoc")
+}
+
 func bePerm() map[string]bool {
 	return map[string]bool{"ax": C.mac_ax_trusted(0) == 1, "screen": C.mac_screen_ok() == 1}
 }

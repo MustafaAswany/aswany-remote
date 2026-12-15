@@ -40,12 +40,19 @@ func beMoveAbs(nx, ny float64) {
 	stubX, stubY = int(nx*1920), int(ny*1080)
 	rec("abs %.3f %.3f", nx, ny)
 }
-func beCursor() (int, int)       { return stubX, stubY }
-func beButton(b int, down bool)  { rec("button %d %v", b, down) }
-func beWheel(dx, dy int)         { rec("wheel %d %d", dx, dy) }
-func beText(s string)            { rec("text %s", s) }
-func beClipGet() string          { return stubClip }
-func beClipSet(s string) bool    { stubClip = s; rec("clipset %s", s); return true }
+func beCursor() (int, int)      { return stubX, stubY }
+func beButton(b int, down bool) { rec("button %d %v", b, down) }
+func beWheel(dx, dy int)        { rec("wheel %d %d", dx, dy) }
+func beText(s string)           { rec("text %s", s) }
+func beClipGet() string         { return stubClip }
+func beClipSet(s string) bool {
+	stubMu.Lock()
+	stubClip = s
+	stubSeq++
+	stubMu.Unlock()
+	rec("clipset %s", s)
+	return true
+}
 func beFocus(h uint64)           { rec("focus %d", h) }
 func beWinOp(h uint64, o string) { rec("winop %d %s", h, o) }
 func beOpen(t string) error      { rec("open %s", t); return nil }
@@ -54,9 +61,15 @@ func beAutostartGet() bool       { return false }
 func beAutostartSet(on bool)     {}
 func beSingleInstance() bool     { return true }
 func beSelfUpdate() error        { return nil }
-func bePerm() map[string]bool    { return map[string]bool{} }
-func beOpenPerm(string)          {}
-func beZoom(d int)               { rec("zoom %d", d) }
+func beAutoUpdateOK() bool       { return false }
+func bePauseMedia(on bool)       { rec("pause %v", on) }
+
+var stubSeq uint32
+
+func beClipSeq() uint32       { stubMu.Lock(); defer stubMu.Unlock(); return stubSeq }
+func bePerm() map[string]bool { return map[string]bool{} }
+func beOpenPerm(string)       {}
+func beZoom(d int)            { rec("zoom %d", d) }
 
 var pasteKeys = []string{"ctrl", "v"}
 

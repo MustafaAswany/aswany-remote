@@ -19,6 +19,8 @@
   <div class="found">
     <div class="found-head"><span id="scanLabel">بيدوّر على الكمبيوتر...</span><button id="rescan" class="ghost" aria-label="دوّر تاني"></button></div>
     <div id="pcList"></div>
+    <button class="btn alt block" id="qrBtn" style="margin-bottom:8px"></button>
+    <div id="wolList"></div>
     <form id="manual">
       <input id="ipIn" inputmode="decimal" dir="ltr" placeholder="192.168.1.10" autocomplete="off">
       <button type="submit">اتصل بالـ IP</button>
@@ -56,6 +58,7 @@
 
 <div id="kbar" class="hidden"></div>
 <textarea id="kb" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-hidden="true"></textarea>
+<div id="qrView" class="hidden"><video id="qrVid" playsinline muted></video><div class="qrFrame"></div><p>وجّه الكاميرا على الـ QR اللي ظاهر في برنامج الكمبيوتر</p><button class="btn" id="qrClose">إلغاء</button></div>
 <div id="veil" class="hidden"><div class="veil-box"><div class="spin"></div><b id="veilText">بيحاول يتصل تاني...</b><button id="veilBtn" class="ghost">اختار كمبيوتر تاني</button></div></div>
 <div id="sheetBg" class="hidden"><div id="sheet"></div></div>
 <div id="toast"></div>
@@ -63,6 +66,7 @@
 
 <script src="version.js"></script>
 <script src="icons.js"></script>
+<script src="jsqr.js"></script>
 <script src="decks.js"></script>
 <script src="app.js"></script>
 </body>

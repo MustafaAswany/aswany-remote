@@ -120,6 +120,12 @@ func trayAdd() {
 	trayReady = true
 }
 
+func trayRemove() {
+	if trayReady {
+		pShellNotifyIcon.Call(2, uintptr(unsafe.Pointer(trayData())))
+	}
+}
+
 func trayNotify(title, msg string) {
 	if !trayReady {
 		return

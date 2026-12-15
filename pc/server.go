@@ -60,30 +60,37 @@ type client struct {
 	remote string
 	fx, fy float64 // fractional mouse remainder
 	wx, wy float64 // fractional wheel remainder
+	sync   bool
 	held   map[string]bool
 	btn    map[int]bool
 }
 
 func (c *client) send(v any) {
+	if c.ws == nil {
+		return
+	}
 	b, _ := json.Marshal(v)
 	c.ws.Write(opText, b)
 }
 
 type Server struct {
-	mu       sync.Mutex
-	cfg      Config
-	cfgPath  string
-	port     int
-	pin      string
-	pinFails int
-	pinLock  time.Time
-	qrKey    string
-	qrTime   time.Time
-	clients  map[*client]bool
-	lastPop  time.Time
-	apps     []AppLink
-	appsTime time.Time
-	updBuild int
+	mu        sync.Mutex
+	cfg       Config
+	cfgPath   string
+	port      int
+	pin       string
+	pinFails  int
+	pinLock   time.Time
+	qrKey     string
+	qrTime    time.Time
+	clients   map[*client]bool
+	lastPop   time.Time
+	apps      []AppLink
+	appsTime  time.Time
+	updBuild  int
+	outbox    map[string]outItem
+	nonces    map[string]time.Time
+	phoneClip string
 }
 
 func randHex(n int) string {
@@ -98,7 +105,7 @@ func newPin() string {
 }
 
 func NewServer() *Server {
-	s := &Server{clients: map[*client]bool{}, pin: newPin(), qrKey: randHex(12), qrTime: time.Now()}
+	s := &Server{clients: map[*client]bool{}, outbox: map[string]outItem{}, nonces: map[string]time.Time{}, pin: newPin(), qrKey: randHex(12), qrTime: time.Now()}
 	dir := beConfigDir()
 	os.MkdirAll(dir, 0o700)
 	s.cfgPath = filepath.Join(dir, "config.json")
@@ -199,6 +206,10 @@ func (s *Server) Start() error {
 	})
 	mux.HandleFunc("/ws", s.handleWS)
 	mux.HandleFunc("/upload", s.handleUpload)
+	mux.HandleFunc("/file", s.handleFile)
+	mux.HandleFunc("/dl", s.handleDl)
+	mux.HandleFunc("/nonce", s.handleNonce)
+	mux.HandleFunc("/cmd", s.handleCmd)
 	lsub, _ := fs.Sub(localFS, "local")
 	mux.Handle("/local/", http.StripPrefix("/local/", s.localOnly(http.FileServer(http.FS(lsub)))))
 	mux.Handle("/api/", s.localOnly(http.HandlerFunc(s.handleAPI)))
@@ -222,6 +233,7 @@ func (s *Server) Start() error {
 	}
 	go s.udpResponder()
 	go s.watchActive()
+	go s.clipLoop()
 	go s.updateLoop()
 	go http.Serve(ln, mux)
 	return nil
@@ -241,8 +253,18 @@ func (s *Server) localOnly(h http.Handler) http.Handler {
 func (s *Server) PairURL() string { return fmt.Sprintf("http://127.0.0.1:%d/local/pair.html", s.port) }
 
 func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/api/send" {
+		s.handleSend(w, r)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	q := r.URL.Query()
+	if r.URL.Path == "/api/push" && r.Method == "POST" {
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 100000))
+		if len(b) > 0 {
+			s.broadcast(map[string]any{"t": "push", "s": string(b)})
+		}
+	}
 	if r.URL.Path != "/api/info" && r.Method != "POST" {
 		http.Error(w, "POST", 405)
 		return
@@ -297,7 +319,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(devs, func(i, j int) bool { return devs[i].Last > devs[j].Last })
 	out := map[string]any{
 		"name": s.cfg.Name, "port": s.port, "pin": s.pin, "key": s.qrKey, "ips": localIPs(),
-		"devices": devs, "ver": Version, "update": s.updBuild, "site": pagesURL,
+		"phones": 0, "devices": devs, "ver": Version, "update": s.updBuild, "site": pagesURL,
 		"locked": time.Now().Before(s.pinLock), "openLan": s.cfg.OpenLAN,
 	}
 	s.mu.Unlock()
@@ -407,6 +429,9 @@ type msg struct {
 	URL   string   `json:"url"`
 	Paste bool     `json:"paste"`
 	I     int      `json:"i"`
+	Path  string   `json:"path"`
+	On    bool     `json:"on"`
+	Quiet bool     `json:"quiet"`
 }
 
 // privateAddr reports whether a remote address is on a local network (not the internet).
@@ -480,7 +505,7 @@ func (s *Server) welcome(c *client) {
 	c.authed = true
 	c.sid = randHex(16)
 	exe, title := beActive()
-	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS})
+	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs()})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
 }
 
@@ -682,13 +707,26 @@ func (s *Server) handle(c *client, m *msg) {
 		if m.Op == "get" {
 			c.send(map[string]any{"t": "clip", "s": beClipGet()})
 		} else if len(m.S) <= 200000 {
+			s.mu.Lock()
+			s.phoneClip = m.S
+			s.mu.Unlock()
 			ok := beClipSet(m.S)
 			if ok && m.Paste {
 				time.Sleep(60 * time.Millisecond)
 				tapKeys(pasteKeys)
 			}
-			c.send(map[string]any{"t": "clipok", "ok": ok})
+			if !m.Quiet {
+				c.send(map[string]any{"t": "clipok", "ok": ok})
+			}
 		}
+	case "sync":
+		s.mu.Lock()
+		c.sync = m.On
+		s.mu.Unlock()
+	case "ls":
+		s.handleLs(c, m.Path)
+	case "pause":
+		bePauseMedia(m.On)
 	case "wins":
 		c.send(map[string]any{"t": "wins", "list": beWindows()})
 	case "focus":
@@ -818,9 +856,24 @@ func (s *Server) updateLoop() {
 	if !realBackend {
 		return
 	}
+	time.Sleep(20 * time.Second)
+	var tried time.Time
 	for {
 		s.checkUpdate()
-		time.Sleep(6 * time.Hour)
+		s.mu.Lock()
+		have := s.updBuild > 0
+		s.mu.Unlock()
+		// Install by itself, but never while someone is using the remote.
+		if have && beAutoUpdateOK() && time.Since(tried) > 6*time.Hour {
+			for i := 0; i < 360 && s.authedCount() > 0; i++ {
+				time.Sleep(10 * time.Second)
+			}
+			if s.authedCount() == 0 {
+				tried = time.Now()
+				log.Println("auto update:", s.RunUpdate())
+			}
+		}
+		time.Sleep(time.Hour)
 	}
 }
 

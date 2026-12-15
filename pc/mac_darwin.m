@@ -317,6 +317,12 @@ void mac_stats(int *cpu, int *ram) {
     }
 }
 
+long mac_clip_count(void) {
+    @autoreleasepool {
+        return (long)[[NSPasteboard generalPasteboard] changeCount];
+    }
+}
+
 // ---------------- settings window ----------------
 
 @interface ARWin : NSObject <WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, NSApplicationDelegate>
@@ -343,6 +349,14 @@ static BOOL isLocal(NSURL *u) {
 - (WKWebView *)webView:(WKWebView *)w createWebViewWithConfiguration:(WKWebViewConfiguration *)c forNavigationAction:(WKNavigationAction *)a windowFeatures:(WKWindowFeatures *)f {
     if (a.request.URL) [[NSWorkspace sharedWorkspace] openURL:a.request.URL];
     return nil;
+}
+- (void)webView:(WKWebView *)w runOpenPanelWithParameters:(WKOpenPanelParameters *)p initiatedByFrame:(WKFrameInfo *)f completionHandler:(void (^)(NSArray<NSURL *> *))h {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.allowsMultipleSelection = p.allowsMultipleSelection;
+    panel.canChooseDirectories = NO;
+    [panel beginWithCompletionHandler:^(NSModalResponse r) {
+        h(r == NSModalResponseOK ? panel.URLs : nil);
+    }];
 }
 - (BOOL)applicationShouldHandleReopen:(NSApplication *)app hasVisibleWindows:(BOOL)v {
     goShowUI();

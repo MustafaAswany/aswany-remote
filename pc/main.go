@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Version is injected by the build (-ldflags "-X main.Version=1.N").
@@ -15,11 +16,13 @@ func stubLogDump(w io.Writer, clear bool) {
 }
 
 func main() {
-	tray, selftest := false, false
+	tray, selftest, wait := false, false, false
 	for _, a := range os.Args[1:] {
 		switch a {
 		case "--tray":
 			tray = true
+		case "--wait":
+			wait = true
 		case "--selftest":
 			selftest = true
 		}
@@ -33,7 +36,12 @@ func main() {
 	if f, err := os.OpenFile(filepath.Join(dir, "log.txt"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
 		log.SetOutput(f)
 	}
-	if !beSingleInstance() {
+	ok := beSingleInstance()
+	for i := 0; !ok && wait && i < 40; i++ { // just updated: the old copy is still closing
+		time.Sleep(250 * time.Millisecond)
+		ok = beSingleInstance()
+	}
+	if !ok {
 		// Already running: just show the pairing page of the running copy.
 		for p := basePort; p < basePort+10; p++ {
 			if pingLocal(p) {
@@ -48,6 +56,9 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Println("listening on", s.port)
+	if beAutostartGet() {
+		beAutostartSet(true) // keep the startup entry pointing at this copy
+	}
 	if !s.cfg.FirstRunDone {
 		s.mu.Lock()
 		s.cfg.FirstRunDone = true

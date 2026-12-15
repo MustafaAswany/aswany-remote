@@ -170,9 +170,20 @@ input[type=range]{flex:1;padding:0;height:28px;accent-color:var(--red2);backgrou
 textarea.ta{width:100%;min-height:84px;resize:vertical}
 .prog{font-size:13px;color:var(--mut);margin-top:8px}
 .banner{background:#9e3e3933;border:1px solid var(--red2);border-radius:14px;padding:12px;display:flex;align-items:center;gap:10px;font-size:14px;flex:none}
+.banner .btn{margin-inline-start:auto;padding:7px 12px}
 .banner a{margin-inline-start:auto;color:#fff;background:var(--red);padding:7px 12px;border-radius:10px;text-decoration:none;font-weight:700;white-space:nowrap}
 
 /* ---------- overlays ---------- */
+#qrView{position:fixed;inset:0;background:#000;z-index:70;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:14px;padding:0 20px calc(28px + var(--sab))}
+#qrVid{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.qrFrame{position:absolute;left:50%;top:42%;width:64vw;height:64vw;max-width:300px;max-height:300px;transform:translate(-50%,-50%);border:3px solid #fff;border-radius:24px;box-shadow:0 0 0 100vmax #0008}
+#qrView p,#qrView .btn{position:relative;z-index:1;text-align:center}
+#wolList .ghost{display:block;width:100%;text-align:center;margin-bottom:6px}
+.step{display:inline-flex;align-items:center;gap:6px;background:var(--s3);border-radius:10px;padding:6px 10px;margin:0 0 6px 6px;font-size:13px;direction:ltr}
+.fsrow{display:flex;align-items:center;gap:10px;width:100%;text-align:start;padding:11px 4px;border-top:1px solid var(--line);font-size:14.5px}
+.fsrow:active{background:var(--s2)}.fsrow .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:ltr;text-align:start}
+.fsrow small{color:var(--mut);direction:ltr;flex:none}.fsrow svg{flex:none;color:var(--red3)}
+.fspath{direction:ltr;text-align:left;color:var(--mut);font-size:12.5px;word-break:break-all;margin-bottom:8px}
 #veil{position:fixed;inset:0;background:#141110ee;z-index:60;display:grid;place-items:center}
 .veil-box{display:flex;flex-direction:column;align-items:center;gap:14px}
 .spin{width:38px;height:38px;border-radius:50%;border:3px solid var(--s3);border-top-color:var(--red2);animation:sp .8s linear infinite}

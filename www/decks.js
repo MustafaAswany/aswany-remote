@@ -10,6 +10,28 @@ window.DECKS = [
       { n: 'الملفات', k: ['win', 'e'] }, { n: 'سجل النسخ', k: ['win', 'v'] }, { n: 'إيموجي', k: ['win', '.'] }, { n: 'قفل النافذة', k: ['alt', 'f4'] },
       { n: 'نافذة يمين', k: ['win', 'right'] }, { n: 'نافذة شمال', k: ['win', 'left'] }, { n: 'تكبير', k: ['win', 'up'] }, { n: 'مدير المهام', k: ['ctrl', 'shift', 'esc'] },
     ] },
+  { id: 'yt', name: 'YouTube', short: 'YT', color: '#FF4E45', match: [], title: ['youtube'],
+    jog: [ { n: 'تقديم 5ث', ccw: ['left'], cw: ['right'] }, { n: 'صوت', ccw: ['down'], cw: ['up'] }, { n: 'تقديم 10ث', ccw: ['j'], cw: ['l'] }, { n: 'السرعة', ccw: ['shift', ','], cw: ['shift', '.'] } ],
+    btns: [
+      { n: 'تشغيل / إيقاف', k: ['k'] }, { n: '-10 ث', k: ['j'] }, { n: '+10 ث', k: ['l'] }, { n: 'ملء الشاشة', k: ['f'] },
+      { n: 'كتم', k: ['m'] }, { n: 'ترجمة', k: ['c'] }, { n: 'وضع المسرح', k: ['t'] }, { n: 'مشغل صغير', k: ['i'] },
+      { n: 'الفيديو التالي', k: ['shift', 'n'] }, { n: 'الفيديو السابق', k: ['shift', 'p'] }, { n: 'أسرع', k: ['shift', '.'] }, { n: 'أبطأ', k: ['shift', ','] },
+      { n: 'من الأول', k: ['0'] }, { n: 'النص', k: ['5'] }, { n: 'بحث', k: ['/'] }, { n: 'خروج', k: ['esc'] },
+    ] },
+  { id: 'netflix', name: 'Netflix', short: 'N', color: '#E50914', match: [], title: ['netflix'],
+    jog: [ { n: 'تقديم 10ث', ccw: ['left'], cw: ['right'] }, { n: 'صوت', ccw: ['down'], cw: ['up'] } ],
+    btns: [
+      { n: 'تشغيل / إيقاف', k: ['space'] }, { n: '-10 ث', k: ['left'] }, { n: '+10 ث', k: ['right'] }, { n: 'ملء الشاشة', k: ['f'] },
+      { n: 'كتم', k: ['m'] }, { n: 'تخطي المقدمة', k: ['s'] }, { n: 'علّي', k: ['up'] }, { n: 'وطّي', k: ['down'] },
+      { n: 'اختيار', k: ['enter'] }, { n: 'خروج', k: ['esc'] },
+    ] },
+  { id: 'spotify', name: 'Spotify', short: 'Sp', color: '#1ED760', match: ['spotify'],
+    jog: [ { n: 'صوت', ccw: ['ctrl', 'down'], cw: ['ctrl', 'up'] }, { n: 'أغاني', ccw: ['ctrl', 'left'], cw: ['ctrl', 'right'] }, { n: 'تقديم', ccw: ['shift', 'left'], cw: ['shift', 'right'] } ],
+    btns: [
+      { n: 'تشغيل / إيقاف', k: ['space'] }, { n: 'التالي', k: ['ctrl', 'right'] }, { n: 'السابق', k: ['ctrl', 'left'] }, { n: 'بحث', k: ['ctrl', 'k'] },
+      { n: 'علّي', k: ['ctrl', 'up'] }, { n: 'وطّي', k: ['ctrl', 'down'] }, { n: 'عشوائي', k: ['ctrl', 's'] }, { n: 'تكرار', k: ['ctrl', 'r'] },
+      { n: 'عجبتني', k: ['alt', 'shift', 'b'] }, { n: 'كتم', k: ['mute'] },
+    ] },
   { id: 'web', name: 'المتصفح', short: 'Web', color: '#34C27B', match: ['chrome', 'msedge', 'microsoft edge', 'firefox', 'brave', 'opera', 'vivaldi', 'safari'],
     jog: [ { n: 'سكرول', s: 120 }, { n: 'تابات', ccw: ['ctrl', 'shift', 'tab'], cw: ['ctrl', 'tab'] }, { n: 'يوتيوب 5ث', ccw: ['left'], cw: ['right'] }, { n: 'زووم', ccw: ['ctrl', '-'], cw: ['ctrl', '='] }, { n: 'صوت', ccw: ['voldown'], cw: ['volup'] } ],
     btns: [

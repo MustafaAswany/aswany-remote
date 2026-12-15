@@ -65,10 +65,16 @@ jobs:
           & $iscc "/DAppVer=1.$env:VERSION" installer\setup.iss
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      - name: Raw exe for silent self-update
+        shell: bash
+        run: cp pc/AswanyRemote.exe out/AswanyRemote.exe
+
       - uses: actions/upload-artifact@v4
         with:
           name: desktop-win
-          path: out/AswanyRemote-Setup.exe
+          path: |
+            out/AswanyRemote-Setup.exe
+            out/AswanyRemote.exe
 
   mac:
     runs-on: macos-latest
@@ -106,6 +112,9 @@ jobs:
         run: cd pc && ./AswanyRemote --selftest || echo "::warning::بعض بنود الاختبار على الماك فشلت (غالبًا صلاحيات Accessibility/Screen Recording مش متاحة على سيرفر الاختبار)"
 
       - name: App bundle, zip and dmg
+        env:
+          MAC_CERT_B64: ${{ secrets.MAC_CERT_B64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
         run: |
           APP="out/Aswany Remote.app"
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -117,8 +126,25 @@ jobs:
             d=$((s*2)); sips -z $d $d assets/icon.png --out icon.iconset/icon_${s}x${s}@2x.png > /dev/null
           done
           iconutil -c icns icon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
-          codesign --force --deep --sign - "$APP"
+          SIGNED=0
+          if [ -n "$MAC_CERT_B64" ]; then
+            # A stable (self-signed) identity keeps the Accessibility permission across updates.
+            KC="$RUNNER_TEMP/sign.keychain-db"
+            echo "$MAC_CERT_B64" | base64 -D > "$RUNNER_TEMP/cert.p12"
+            security create-keychain -p ci "$KC"
+            security set-keychain-settings "$KC"
+            security unlock-keychain -p ci "$KC"
+            security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$MAC_CERT_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple: -s -k ci "$KC" > /dev/null
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+            if codesign --force --deep --keychain "$KC" --sign "Aswany Remote Signing" "$APP"; then SIGNED=1; else echo "::warning::التوقيع الثابت فشل — هيتوقّع ad-hoc"; fi
+            rm -f "$RUNNER_TEMP/cert.p12"
+          else
+            echo "::warning::مفيش MAC_CERT_B64 في الـ Secrets — الماك هيطلب إذن Accessibility بعد كل تحديث"
+          fi
+          [ "$SIGNED" = "1" ] || codesign --force --deep --sign - "$APP"
           codesign --verify --verbose "$APP"
+          codesign -dv "$APP" 2>&1 | grep -E "Signature|Authority|Identifier" || true
           cd out
           ditto -c -k --keepParent "Aswany Remote.app" AswanyRemote-mac.zip
           mkdir dmg && cp -R "Aswany Remote.app" dmg/ && ln -s /Applications dmg/Applications

@@ -13,6 +13,12 @@ sleep 1
 rm -rf "$DEST/$APP"
 ditto -x -k "$TMP/app.zip" "$DEST"
 xattr -dr com.apple.quarantine "$DEST/$APP" 2>/dev/null || true
+# Without a stable signature macOS ties its permissions to the old copy: reset so it asks again cleanly.
+if codesign -dv "$DEST/$APP" 2>&1 | grep -q "Signature=adhoc"; then
+  tccutil reset Accessibility com.aswany.remote.mac >/dev/null 2>&1 || true
+  tccutil reset ScreenCapture com.aswany.remote.mac >/dev/null 2>&1 || true
+  echo "ملحوظة: الماك هيطلب إذن Accessibility تاني — وافق عليه."
+fi
 rm -rf "$TMP"
 open "$DEST/$APP"
 echo "تمام — Aswany Remote اتثبت في $DEST وشغال (أيقونته فوق جنب الساعة)."

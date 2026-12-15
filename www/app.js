@@ -14,7 +14,7 @@ const nat = (m, o) => (NATIVE && Capacitor.nativePromise) ? Capacitor.nativeProm
 /* ---------- storage ---------- */
 const load = (k, d) => { try { const v = localStorage.getItem('ar.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const save = (k, v) => { try { localStorage.setItem('ar.' + k, JSON.stringify(v)); } catch (e) {} };
-const S = Object.assign({ speed: 1.6, scroll: 1, natural: true, accel: true, haptic: true, buttons: true, volkeys: true, awake: true, deckAuto: true, deck: 'general', jog: {}, shotQ: 1 }, load('set', {}));
+const S = Object.assign({ speed: 1.6, scroll: 1, natural: true, accel: true, haptic: true, buttons: true, volkeys: true, awake: true, clipSync: true, callPause: false, callResume: false, deckAuto: true, deck: 'general', jog: {}, shotQ: 1 }, load('set', {}));
 const saveS = () => save('set', S);
 let pcs = load('pcs', {});       // id -> {name, ip, port, token}
 let custom = load('custom', {}); // deckId -> [{n, k|tx|url}]
@@ -160,7 +160,11 @@ function onMsg(m) {
       save('last', st.hi.id);
       $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title);
       clearInterval(pingT); pingT = setInterval(() => send({ t: 'ping', n: Date.now() % 1e9 }), 2500);
-      nativeState(); break;
+      nativeState(); st.qk = '';
+      if (pcs[st.hi.id]) { pcs[st.hi.id].macs = m.macs || pcs[st.hi.id].macs || []; save('pcs', pcs); nat('saveTarget', { ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: pcs[st.hi.id].token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
+      send({ t: 'sync', on: !!S.clipSync }); setTimeout(pushPhoneClip, 400); processShared();
+      if (m.perm && m.perm.ax === false) permSheet();
+      break;
     case 'pong': { const ms = (Date.now() % 1e9) - m.n; $('#pingMs').textContent = ms >= 0 && ms < 5000 ? ms + 'ms' : ''; lastPong = Date.now(); break; }
     case 'app': setApp(m.exe, m.title); break;
     case 'clip': onClip(m.s); break;
@@ -170,6 +174,10 @@ function onMsg(m) {
     case 'stats': onStats(m.v); break;
     case 'shot': shotMeta = m; if (m.err) shotErr(m.err); break;
     case 'powok': onPow(m); break;
+    case 'clipsync': lastClip = m.s; save('lastClip', lastClip); nat('clipboardWrite', { text: m.s }).then(() => toast('اتنسخ من الكمبيوتر')).catch(() => {}); break;
+    case 'ls': renderFs(m); break;
+    case 'file': dl(`http://${st.pc.ip}:${st.pc.port || PORT}/dl?sid=${st.sid}&id=${m.id}`, m.name); toast('ملف جاي من الكمبيوتر: ' + m.name); haptic(30); break;
+    case 'push': onPush(m.s); break;
   }
 }
 function nativeState() {
@@ -196,6 +204,77 @@ function pinError(m) {
   e.textContent = m.locked || m.left <= 0 ? 'محاولات كتير غلط — استنى دقيقتين وهيظهر كود جديد على الكمبيوتر' : `الكود غلط — فاضل ${m.left} محاولات`;
   const i = $('#pinIn'); if (i) { i.value = ''; i.focus(); } haptic(60);
 }
+
+/* ---------- sharing, clipboard sync, downloads ---------- */
+let lastClip = load('lastClip', '');
+function pushPhoneClip() {
+  if (!NATIVE || !S.clipSync || !st.on) return;
+  nat('clipboardRead').then(r => { const t = r.text || ''; if (t && t !== lastClip && t.length < 100000) { lastClip = t; save('lastClip', t); send({ t: 'clip', op: 'set', s: t, quiet: true }); } }).catch(() => {});
+}
+window.addEventListener('focus', () => setTimeout(pushPhoneClip, 350));
+function dl(url, name) {
+  nat('download', { url, name }).then(() => toast('بينزل — هتلاقيه في Downloads')).catch(() => { const a = document.createElement('a'); a.href = url; a.download = name || ''; document.body.appendChild(a); a.click(); a.remove(); });
+}
+const isUrl = t => /^https?:\/\/\S+$/i.test((t || '').trim());
+function processShared() {
+  if (!NATIVE) return;
+  nat('getShared').then(r => {
+    if (r.text) {
+      if (!st.on) { toast('اتصل بالكمبيوتر الأول وشارك تاني'); return; }
+      const t = r.text.trim(), m = /https?:\/\/\S+/i.exec(t);
+      if (isUrl(t) || (m && t.length < 400)) { send({ t: 'open', url: (m || [t])[0] }); toast('اللينك اتفتح على الكمبيوتر'); }
+      else { send({ t: 'clip', op: 'set', s: t, quiet: true }); toast('النص اتنسخ على الكمبيوتر'); }
+      haptic(30);
+    }
+    if (r.files > 0) {
+      if (!st.on) { toast('اتصل بالكمبيوتر الأول — الملفات مستنية'); return; }
+      toast(`بيبعت ${r.files} ملف للكمبيوتر...`);
+      nat('uploadShared', { base: `http://${st.pc.ip}:${st.pc.port || PORT}`, sid: st.sid }).then(x => { toast(`اتبعت ${x.sent} ملف — في Downloads / Aswany Remote`); haptic(30); }).catch(() => toast('فشل إرسال الملفات'));
+    }
+  }).catch(() => {});
+}
+window.addEventListener('aswanyShare', processShared);
+function onPush(t) {
+  if (isUrl(t)) {
+    sheet(`<h2>لينك من الكمبيوتر</h2><p style="direction:ltr;text-align:left;word-break:break-all">${esc(t)}</p><div class="acts"><button class="btn alt" id="puC">انسخ</button><button class="btn" id="puO">افتح</button></div>`, el => {
+      tap($('#puO', el), () => { openUrl(t.trim()); closeSheet(); }); tap($('#puC', el), () => { copyText(t.trim()); closeSheet(); });
+    });
+  } else { lastClip = t; save('lastClip', t); copyText(t); }
+  haptic(30);
+}
+function permSheet() {
+  sheet(`<h2>الماك مش سامح بالتحكم</h2><p>الاتصال شغال، بس الماك مانع البرنامج يحرّك الماوس ويكتب.</p>
+    <p>على الماك: System Settings ← Privacy &amp; Security ← <b>Accessibility</b> وفعّل Aswany Remote.</p>
+    <p>لو لقيته متفعّل ومع ذلك مش شغال (بيحصل بعد التحديث): حدّده ودوس <b>−</b> عشان تمسحه، اقفل البرنامج وافتحه تاني، وفعّله من جديد.</p>
+    <div class="acts"><button class="btn" id="pmOk">تمام</button></div>`, el => tap($('#pmOk', el), closeSheet));
+}
+
+/* ---------- QR scan ---------- */
+let qrStream = null, qrTimer = 0;
+function stopQR() { clearInterval(qrTimer); if (qrStream) qrStream.getTracks().forEach(t => t.stop()); qrStream = null; $('#qrView').classList.add('hidden'); }
+async function scanQR() {
+  try { qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }); }
+  catch (e) { toast('مش قادر يفتح الكاميرا — اسمح للتطبيق باستخدام الكاميرا'); return; }
+  const v = $('#qrVid'); v.srcObject = qrStream; $('#qrView').classList.remove('hidden'); try { await v.play(); } catch (e) {}
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d', { willReadFrequently: true });
+  const det = ('BarcodeDetector' in window) ? new BarcodeDetector({ formats: ['qr_code'] }) : null;
+  let busy = false;
+  qrTimer = setInterval(async () => {
+    if (busy || !v.videoWidth) return; busy = true;
+    let txt = '';
+    try {
+      if (det) { const r = await det.detect(v); if (r.length) txt = r[0].rawValue; }
+      if (!txt && window.jsQR) { const w = 480, h = Math.round(v.videoHeight * w / v.videoWidth); cv.width = w; cv.height = h; ctx.drawImage(v, 0, 0, w, h); const q = jsQR(ctx.getImageData(0, 0, w, h).data, w, h); if (q) txt = q.data; }
+    } catch (e) {}
+    busy = false;
+    if (!txt) return;
+    const m = /^http:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::(\d+))?\/#k=([0-9a-f]+)/.exec(txt);
+    if (!m) { toast('ده مش كود Aswany Remote'); return; }
+    stopQR(); haptic(30); st.qk = m[3]; userLeft = false; connect({ ip: m[1], port: +(m[2] || 80) }); toast('بيتصل...');
+  }, 220);
+}
+$('#qrBtn').innerHTML = ic('scan-line') + 'امسح QR من شاشة الكمبيوتر';
+tap($('#qrBtn'), scanQR); tap($('#qrClose'), stopQR);
 
 /* ---------- connect screen ---------- */
 $('#logo').innerHTML = ic('mouse-pointer-2');
@@ -242,6 +321,12 @@ function renderPcs() {
   $('#pcList').innerHTML = all.length ? all.map((p, i) => `<button class="pc" data-i="${i}"><span class="pcic">${ic('laptop')}</span><span><b>${esc(p.name)}</b><small>${esc(p.ip)}${p.off ? ' · محفوظ' : pcs[p.id] && pcs[p.id].token ? ' · مربوط' : ''}</small></span><span class="go">${ic('chevron-left')}</span></button>`).join('')
     : `<div class="empty">اتأكد إن برنامج Aswany Remote شغال على الكمبيوتر، وإن الموبايل على نفس الواي فاي.</div>`;
   $$('#pcList .pc').forEach(b => tap(b, () => { const p = all[+b.dataset.i]; userLeft = false; connect({ ip: p.ip, port: p.port || PORT, id: p.id }); toast('بيتصل...'); }));
+  const wl = NATIVE ? saved.filter(p => pcs[p.id].macs && pcs[p.id].macs.length) : [];
+  $('#wolList').innerHTML = wl.map(p => `<button class="ghost" data-id="${esc(p.id)}">${ic('zap')} صحّي «${esc(p.name)}» (Wake on LAN)</button>`).join('') + `<button class="ghost" id="outHelp">${ic('info')} عايز تتحكم من برّه البيت؟</button>`;
+  $$('#wolList [data-id]').forEach(b => tap(b, () => { nat('wol', { macs: pcs[b.dataset.id].macs }).then(() => { toast('اتبعتت إشارة التشغيل — هيدوّر تاني بعد شوية'); setTimeout(scan, 15000); setTimeout(scan, 35000); }).catch(() => toast('معرفش يبعت الإشارة')); }));
+  tap($('#outHelp'), () => sheet(`<h2>التحكم من برّه البيت</h2><p>التطبيق بيتصل بالكمبيوتر مباشرة، فعشان يوصله من شبكة تانية محتاج «شبكة خاصة» بين الجهازين. أسهل طريقة مجانية:</p>
+    <p>1. نزّل <b>Tailscale</b> على الكمبيوتر وعلى الموبايل وسجّل بنفس الحساب.<br>2. من Tailscale على الكمبيوتر انسخ عنوانه (بيبدأ بـ 100).<br>3. اكتب العنوان ده هنا في خانة الـ IP ودوس اتصل.</p>
+    <p>الاتصال ساعتها بيبقى مشفّر. أول مرة هيطلب كود الربط عادي.</p><div class="acts"><button class="btn alt" id="ohC">تمام</button><button class="btn" id="ohO">موقع Tailscale</button></div>`, el => { tap($('#ohC', el), closeSheet); tap($('#ohO', el), () => openUrl('https://tailscale.com/download')); }));
 }
 tap($('#rescan'), scan);
 const DL = {
@@ -503,16 +588,16 @@ function closeKb() { if (!kbOpen) return; kbOpen = false; kb.blur(); kb.style.po
 
 /* ---------- smart deck ---------- */
 const deckById = id => DECKS.find(d => d.id === id) || DECKS[0];
-function matchDeck(exe) { exe = (exe || '').toLowerCase(); return (DECKS.find(d => d.match.some(m => exe.includes(m))) || DECKS[0]).id; }
+function matchDeck(exe, title) { exe = (exe || '').toLowerCase(); title = (title || '').toLowerCase(); return (DECKS.find(d => (d.title || []).some(m => title.includes(m))) || DECKS.find(d => d.match.some(m => exe.includes(m))) || DECKS[0]).id; }
 const comboLabel = (k, m) => mapKeys(k || [], m).map(x => ({ ctrl: isMac() ? '⌃' : 'Ctrl', cmd: '⌘', alt: isMac() ? '⌥' : 'Alt', shift: '⇧', win: 'Win', space: 'Space', enter: '↵', left: '←', right: '→', up: '↑', down: '↓' }[x] || x)).join(' ');
 let jogMode = 0;
 function renderDeck() {
-  const id = S.deckAuto ? matchDeck(st.exe) : S.deck, d = deckById(id), cus = custom[id] || [];
+  const id = S.deckAuto ? matchDeck(st.exe, st.title) : S.deck, d = deckById(id), cus = custom[id] || [];
   jogMode = Math.min(S.jog[id] || 0, d.jog.length - 1);
   const el = $('#tab-deck');
   el.innerHTML = `<div class="chips"><button class="chip ${S.deckAuto ? 'on' : ''}" data-d="auto">${ic('wand-sparkles')}تلقائي</button>${DECKS.map(x => `<button class="chip ${!S.deckAuto && x.id === id ? 'on' : ''}" data-d="${x.id}"><i style="background:${x.color}"></i>${esc(x.name)}</button>`).join('')}</div>
     <div class="deckhead"><span class="badge" style="background:${d.color}">${esc(d.short)}</span><span><b>${esc(d.name)}</b><small>${S.deckAuto ? 'بيتغير لوحده حسب البرنامج المفتوح على الكمبيوتر' : 'ثابت — اختار «تلقائي» عشان يتغير لوحده'}</small></span></div>
-    <div class="grid">${d.btns.map((b, i) => `<button class="key" data-i="${i}">${esc(b.n)}<small>${esc(comboLabel(b.k, b.m))}</small></button>`).join('')}${cus.map((b, i) => `<button class="key custom" data-c="${i}">${esc(b.n)}<small>${esc(b.k ? comboLabel(b.k) : b.tx ? 'نص' : 'لينك')}</small></button>`).join('')}<button class="key add" id="addBtn">${ic('plus')}زرار جديد</button></div>
+    <div class="grid">${d.btns.map((b, i) => `<button class="key" data-i="${i}">${esc(b.n)}<small>${esc(comboLabel(b.k, b.m))}</small></button>`).join('')}${cus.map((b, i) => `<button class="key custom" data-c="${i}">${esc(b.n)}<small>${esc(b.steps ? 'ماكرو · ' + b.steps.length : b.k ? comboLabel(b.k) : b.tx ? 'نص' : 'لينك')}</small></button>`).join('')}<button class="key add" id="addBtn">${ic('plus')}زرار جديد</button></div>
     <div class="jogbox"><div id="jog"><i></i><div id="jogKnob"></div></div><div class="jogmodes">${d.jog.map((j, i) => `<button class="chip ${i === jogMode ? 'on' : ''}" data-j="${i}">${esc(j.n)}</button>`).join('')}</div></div>`;
   $$('.chips .chip', el).forEach(c => tap(c, () => { if (c.dataset.d === 'auto') S.deckAuto = true; else { S.deckAuto = false; S.deck = c.dataset.d; } saveS(); renderDeck(); }));
   $$('.key[data-i]', el).forEach(b => tap(b, () => { const x = d.btns[+b.dataset.i]; keys(x.k, 0, x.m); flash(b); }));
@@ -527,7 +612,12 @@ function renderDeck() {
   initJog(d);
 }
 function flash(b) { haptic(10); b.classList.add('hit'); setTimeout(() => b.classList.remove('hit'), 130); }
-function runBtn(b) { if (b.k) keys(b.k); else if (b.tx) send({ t: 'tx', s: b.tx }); else if (b.url) send({ t: 'open', url: b.url }); }
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function runBtn(b) {
+  if (b.steps) { for (const x of b.steps) { if (x.w) await sleep(x.w); else { runBtn(x); await sleep(x.url ? 1500 : 350); } } return; }
+  if (b.k) keys(b.k); else if (b.tx) send({ t: 'tx', s: b.tx }); else if (b.url) send({ t: 'open', url: b.url });
+}
+const stepLabel = x => x.k ? comboLabel(x.k) : x.tx ? '“' + x.tx.slice(0, 14) + '”' : x.url ? x.url.replace(/^https?:\/\//, '').slice(0, 18) : 'استنى ' + (x.w / 1000) + 'ث';
 function initJog(d) {
   const jog = $('#jog'), dotEl = $('#jog i'); let a0 = null, acc = 0, rot = 0;
   const ang = t => { const r = jog.getBoundingClientRect(); return Math.atan2(t.clientY - (r.top + r.height / 2), t.clientX - (r.left + r.width / 2)) * 180 / Math.PI; };
@@ -547,14 +637,28 @@ function initJog(d) {
 }
 const KEYLIST = ['a','b','c','d','e','f','g','h','i','j','k','l','m','n','o','p','q','r','s','t','u','v','w','x','y','z','0','1','2','3','4','5','6','7','8','9','enter','space','tab','esc','del','backspace','left','right','up','down','home','end','pgup','pgdn','[',']',';',"'",',','.','/','\\','-','=','`','f1','f2','f3','f4','f5','f6','f7','f8','f9','f10','f11','f12','num0','num1','num2','num3','num4','num5','num6','num7','num8','num9','prtsc','play','next','prev','mute','volup','voldown'];
 function addCustom(id) {
-  let type = 'k'; const m = {};
+  let type = 'k'; const m = {}, steps = [];
   sheet(`<h2>زرار جديد</h2><p>هيتضاف لديك «${esc(deckById(id).name)}». دوسة طويلة على الزرار بعد كده تمسحه.</p>
     <div class="f"><label>اسم الزرار</label><input id="cN" maxlength="18" placeholder="مثلاً: Render"></div>
-    <div class="seg" id="cT"><button data-v="k" class="on">اختصار كيبورد</button><button data-v="tx">نص جاهز</button><button data-v="url">لينك</button></div>
+    <div class="seg" id="cT"><button data-v="k" class="on">اختصار كيبورد</button><button data-v="tx">نص جاهز</button><button data-v="url">لينك</button><button data-v="mc">ماكرو</button></div>
     <div id="cBody" style="margin-top:12px"></div>
     <div class="acts"><button class="btn alt" id="cNo">إلغاء</button><button class="btn" id="cOk">إضافة</button></div>`, el => {
     const body = $('#cBody', el);
     const draw = () => {
+      if (type === 'mc') {
+        body.innerHTML = `<p>زرار واحد ينفّذ كذا خطوة ورا بعض. ضيف الخطوات بالترتيب (دوس على خطوة عشان تمسحها):</p><div id="mSteps">${steps.map((x, i) => `<button class="step" data-s="${i}">${i + 1}. ${esc(stepLabel(x))}</button>`).join('') || '<span class="empty">لسه مفيش خطوات</span>'}</div>
+          <div class="chips" style="margin:8px 0">${['ctrl', 'alt', 'shift', 'win'].map(x => `<button class="chip ${m[x] ? 'on' : ''}" data-m="${x}">${x}</button>`).join('')}<select id="cK">${KEYLIST.map(k => `<option>${esc(k)}</option>`).join('')}</select><button class="chip on" id="mK">＋ اختصار</button></div>
+          <div class="row"><input id="mV" placeholder="نص أو لينك" style="flex:1"><button class="chip" id="mT">＋ نص</button><button class="chip" id="mU">＋ لينك</button></div>
+          <div class="chips" style="margin-top:8px"><button class="chip" id="mW">＋ استنى ثانية</button></div>`;
+        const keep = () => { const sel = $('#cK').value, v = $('#mV').value; draw(); $('#cK').value = sel; $('#mV').value = v; };
+        $$('[data-m]', body).forEach(c => tap(c, () => { m[c.dataset.m] = !m[c.dataset.m]; keep(); }));
+        $$('[data-s]', body).forEach(c => tap(c, () => { steps.splice(+c.dataset.s, 1); keep(); }));
+        tap($('#mK'), () => { steps.push({ k: ['ctrl', 'alt', 'shift', 'win'].filter(x => m[x]).concat($('#cK').value) }); keep(); });
+        tap($('#mT'), () => { const v = $('#mV').value; if (!v) return; steps.push({ tx: v }); $('#mV').value = ''; keep(); });
+        tap($('#mU'), () => { const v = $('#mV').value.trim(); if (!v) return; steps.push({ url: /^https?:\/\//i.test(v) ? v : 'https://' + v }); $('#mV').value = ''; keep(); });
+        tap($('#mW'), () => { steps.push({ w: 1000 }); keep(); });
+        return;
+      }
       body.innerHTML = type === 'k' ? `<div class="chips" style="margin-bottom:10px">${['ctrl', 'alt', 'shift', 'win'].map(x => `<button class="chip ${m[x] ? 'on' : ''}" data-m="${x}">${x}</button>`).join('')}</div><div class="f"><label>المفتاح</label><select id="cK">${KEYLIST.map(k => `<option>${esc(k)}</option>`).join('')}</select></div>`
         : type === 'tx' ? `<div class="f"><label>النص اللي هيتكتب على الكمبيوتر</label><textarea class="ta" id="cV" placeholder="إيميلك، توقيع، رد جاهز..."></textarea></div>`
         : `<div class="f"><label>اللينك اللي هيتفتح على الكمبيوتر</label><input id="cV" dir="ltr" inputmode="url" placeholder="https://"></div>`;
@@ -566,7 +670,8 @@ function addCustom(id) {
     tap($('#cOk', el), () => {
       const n = $('#cN', el).value.trim(); if (!n) { toast('اكتب اسم للزرار'); return; }
       const b = { n };
-      if (type === 'k') b.k = ['ctrl', 'alt', 'shift', 'win'].filter(x => m[x]).concat($('#cK').value);
+      if (type === 'mc') { if (!steps.length) { toast('ضيف خطوة واحدة على الأقل'); return; } b.steps = steps; }
+      else if (type === 'k') b.k = ['ctrl', 'alt', 'shift', 'win'].filter(x => m[x]).concat($('#cK').value);
       else { const v = $('#cV').value.trim(); if (!v) { toast('الخانة فاضية'); return; } if (type === 'url') b.url = /^https?:\/\//i.test(v) ? v : 'https://' + v; else b.tx = v; }
       (custom[id] = custom[id] || []).push(b); save('custom', custom); closeSheet(); renderDeck();
     });
@@ -704,7 +809,7 @@ function initView() {
     n = 0;
   }, { passive: false });
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { requestShot(); if (st.want && !st.on && ws && ws.readyState > 1) lost(); } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { requestShot(); setTimeout(pushPhoneClip, 500); if (st.want && !st.on && ws && ws.readyState > 1) lost(); } });
 
 /* ---------- more ---------- */
 let statsT, renderWatch = { on: false, hot: 0, cool: 0, armed: false }, shutdownAt = load('offAt', 0);
@@ -748,6 +853,9 @@ function renderMore() {
   <div class="card"><h3>${ic('upload')}ابعت ملفات وصور للكمبيوتر</h3>
     <div class="row"><button class="btn block" id="upBtn">${ic('upload')}اختار ملفات</button><button class="btn alt" id="upOpen">${ic('folder-open')}</button></div>
     <div class="prog" id="upProg">بتتحفظ في Downloads / Aswany Remote</div></div>
+  <div class="card"><h3>${ic('folder-open')}ملفات الكمبيوتر</h3>
+    <button class="btn alt block" id="fsBtn">${ic('folder-open')}تصفّح ونزّل على الموبايل</button>
+    <p class="note">وعشان تبعت من الكمبيوتر للموبايل: افتح برنامج Aswany Remote على الكمبيوتر واسحب الملفات فيه.</p></div>
   <div class="card"><h3>${ic('link')}افتح لينك على الكمبيوتر</h3>
     <div class="row"><input id="urlIn" dir="ltr" inputmode="url" placeholder="youtube.com/..." style="flex:1"><button class="btn" id="urlGo">افتح</button></div></div>
   <div class="card"><h3>${ic('rocket')}شغّل برنامج</h3><input id="appQ" placeholder="دوّر على برنامج..." style="width:100%"><div class="list" id="appList" style="margin-top:6px"></div></div>
@@ -760,12 +868,14 @@ function renderMore() {
     <div class="rng"><span>سرعة الماوس</span><input type="range" id="sSpeed" min="0.6" max="3.5" step="0.1" value="${S.speed}"></div>
     <div class="rng"><span>سرعة السكرول</span><input type="range" id="sScroll" min="0.3" max="3" step="0.1" value="${S.scroll}"></div>
     ${sw('oAccel', S.accel, 'تسارع الماوس', 'حركة سريعة = مسافة أكبر')}${sw('oNat', S.natural, 'سكرول طبيعي', 'المحتوى يمشي مع صباعك زي الموبايل')}${sw('oBtn', S.buttons, 'زراير الماوس تحت اللوحة')}${sw('oHap', S.haptic, 'اهتزاز عند اللمس')}
+    ${NATIVE ? sw('oClip', S.clipSync, 'نسخ ولصق تلقائي', 'اللي تنسخه على الكمبيوتر يتنسخ على الموبايل، والعكس أول ما تفتح التطبيق') + sw('oCall', S.callPause, 'وقّف الميديا لما يجيلي تليفون', 'ويندوز: إيقاف مؤقت · ماك: كتم الصوت') + sw('oCallR', S.callResume, 'كمّل بعد المكالمة') : ''}
     ${NATIVE ? sw('oVol', S.volkeys, 'زراير الصوت تتحكم في الكمبيوتر') + sw('oAwk', S.awake, 'الشاشة تفضل منورة وأنا متصل') : ''}</div>
   <div class="card"><h3>${ic('laptop')}${esc(st.hi ? st.hi.name : '')}</h3>
     <div class="kv"><span>العنوان</span><b dir="ltr">${esc(st.pc ? st.pc.ip : '')}</b></div><div class="kv"><span>إصدار التطبيق</span><b dir="ltr">1.${window.APP_BUILD || 0}</b></div>
     <div class="row" style="margin-top:10px"><button class="btn alt block" id="dc">${ic('log-out')}اقطع الاتصال</button><button class="btn alt block" id="forget">${ic('trash-2')}انسى الكمبيوتر ده</button></div>
     <p class="note">Mustafa Alaswany · mustafaalaswany.com</p></div>`;
 
+  if ($('#updBtn')) tap($('#updBtn'), installUpdate);
   tap($('#rw'), () => { renderWatch = { on: !renderWatch.on, hot: 0, cool: 0, armed: false }; renderMore(); statsLoop(); if (renderWatch.on) toast('تمام — سيب التطبيق مفتوح'); });
   tap($('#clipSend'), () => { const v = $('#clipTa').value; if (!v) { toast('اكتب حاجة الأول'); return; } send({ t: 'clip', op: 'set', s: v, paste: true }); });
   tap($('#clipGet'), () => send({ t: 'clip', op: 'get' }));
@@ -783,6 +893,9 @@ function renderMore() {
   const tog = (id, key, after) => { const b = $(id); if (b) tap(b, () => { S[key] = !S[key]; saveS(); b.classList.toggle('on', S[key]); if (after) after(); }); };
   tog('#oAccel', 'accel'); tog('#oNat', 'natural'); tog('#oBtn', 'buttons', renderTools); tog('#oHap', 'haptic'); tog('#oVol', 'volkeys', nativeState); tog('#oAwk', 'awake', nativeState);
   tap($('#dc'), () => { userLeft = true; disconnect(); });
+  tog('#oClip', 'clipSync', () => { send({ t: 'sync', on: !!S.clipSync }); pushPhoneClip(); });
+  tog('#oCall', 'callPause', callWatch); tog('#oCallR', 'callResume', callWatch);
+  tap($('#fsBtn'), () => { fsOpen = true; sheet('<div class="empty">...</div>'); send({ t: 'ls', path: load('fsLast', '') }); });
   tap($('#forget'), () => { if (st.hi) { delete pcs[st.hi.id]; save('pcs', pcs); } userLeft = true; disconnect(); toast('اتمسح — هتحتاج كود ربط جديد المرة الجاية'); });
   send({ t: 'wins' }); drawApps();
 }
@@ -843,11 +956,40 @@ $('#filePick').addEventListener('change', async e => {
   if (done) { haptic(30); toast('الملفات وصلت الكمبيوتر'); }
 });
 
+/* ---------- PC file browser ---------- */
+let fsOpen = false;
+const fsize = n => n > 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n > 1024 ? Math.round(n / 1024) + ' KB' : n + ' B';
+function renderFs(m) {
+  if (!fsOpen || $('#sheetBg').classList.contains('hidden')) { fsOpen = false; return; }
+  if (m.err && m.path) { toast(m.err); if (!$('#fsList')) send({ t: 'ls', path: '' }); return; }
+  save('fsLast', m.path || '');
+  const list = m.list || [];
+  $('#sheet').innerHTML = `<h2>ملفات الكمبيوتر</h2><div class="fspath">${esc(m.path || 'اختار مكان')}</div>
+    ${m.path ? `<button class="fsrow" data-up="1">${ic('arrow-up')}<span class="t">..</span></button>` : ''}
+    <div id="fsList">${list.map((e, i) => `<button class="fsrow" data-i="${i}">${ic(e.d ? 'folder-open' : 'download')}<span class="t">${esc(e.n)}</span>${e.d ? '' : `<small>${fsize(e.s)}</small>`}</button>`).join('') || '<div class="empty">الفولدر فاضي</div>'}</div>
+    ${m.more ? '<div class="empty">في ملفات أكتر — ادخل فولدر أصغر</div>' : ''}<div class="acts"><button class="btn alt" id="fsX">قفل</button></div>`;
+  $('#sheet').scrollTop = 0;
+  const up = $('#sheet [data-up]'); if (up) tap(up, () => send({ t: 'ls', path: m.parent || '' }));
+  $$('#fsList .fsrow').forEach(b => tap(b, () => { const e = list[+b.dataset.i]; if (e.d) send({ t: 'ls', path: e.p }); else { dl(`http://${st.pc.ip}:${st.pc.port || PORT}/file?sid=${st.sid}&path=${encodeURIComponent(e.p)}`, e.n); haptic(15); } }));
+  tap($('#fsX'), () => { fsOpen = false; closeSheet(); });
+}
+function callWatch() { nat('watchCalls', { on: !!S.callPause, resume: !!S.callResume }).then(r => { if (S.callPause && r && r.granted === false) toast('اسمح للتطبيق بإذن «الهاتف» عشان يعرف إن في مكالمة'); }).catch(() => {}); }
+if (NATIVE && S.callPause) callWatch();
+
 /* ---------- updates ---------- */
-let updBanner = '';
-if (NATIVE) fetch(PAGES + 'version.json?t=' + Date.now()).then(r => r.json()).then(v => {
-  if (v.build > (window.APP_BUILD || 0)) { updBanner = `<div class="banner">${ic('download')}في تحديث جديد للتطبيق<a href="${PAGES}AswanyRemote.apk">حدّث</a></div>`; toast('في تحديث جديد — من تبويب «المزيد»'); if (curTab === 'more') renderMore(); }
-}).catch(() => {});
+let updBanner = '', updStarted = false;
+function installUpdate() { toast('بينزّل تحديث التطبيق...'); nat('installUpdate', { url: PAGES + 'AswanyRemote.apk' }).catch(() => openUrl(PAGES + 'AswanyRemote.apk')); }
+function checkAppUpdate() {
+  if (!NATIVE || updStarted) return;
+  fetch(PAGES + 'version.json?t=' + Date.now()).then(r => r.json()).then(v => {
+    if (v.build > (window.APP_BUILD || 0)) {
+      updBanner = `<div class="banner">${ic('download')}في تحديث جديد للتطبيق<button class="btn" id="updBtn">حدّث</button></div>`;
+      if (curTab === 'more') renderMore();
+      updStarted = true; installUpdate(); // downloads, then Android asks to confirm the install
+    }
+  }).catch(() => {});
+}
+checkAppUpdate(); setInterval(checkAppUpdate, 3600000);
 
 /* ---------- boot ---------- */
 renderTools();

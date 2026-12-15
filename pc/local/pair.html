@@ -39,6 +39,8 @@ button:hover{background:#332b29}button.red{background:var(--red);color:#fff}
 .warn{background:#9e3e3933;border:1px solid var(--red2);padding:10px 14px;border-radius:12px;margin-bottom:14px;font-size:14px}
 footer{color:var(--mut);font-size:13px;text-align:center;margin-top:24px}footer a{color:var(--red3)}
 .full{grid-column:1/-1}
+#drop{border:2px dashed var(--line);border-radius:14px;padding:22px;text-align:center;color:var(--mut)}
+#drop.over{border-color:var(--red2);background:#9e3e3922;color:var(--tx)}
 </style>
 </head>
 <body>
@@ -61,6 +63,13 @@ footer{color:var(--mut);font-size:13px;text-align:center;margin-top:24px}footer 
       <p>صوّر الكود ده بكاميرا الموبايل وهيفتح الريموت في المتصفح على طول.</p>
       <div id="qr"></div>
       <div class="rowf" style="justify-content:center" id="ipPick"></div>
+    </div>
+    <div class="card full" id="sendCard">
+      <h2>ابعت للموبايل</h2>
+      <p>اسحب ملفات هنا أو اختارها، وهتنزل على الموبايل المتصل. وتقدر تبعت نص أو لينك.</p>
+      <div id="drop">اسحب الملفات هنا أو <button class="red" id="pick">اختار ملفات</button><input type="file" id="files" multiple hidden></div>
+      <div class="rowf"><input id="pushTxt" placeholder="نص أو لينك..." style="flex:1"><button id="pushBtn">ابعت</button></div>
+      <div class="empty" id="sendMsg" style="margin-top:8px"></div>
     </div>
     <div class="card">
       <h2>الموبايلات المربوطة</h2>
@@ -118,6 +127,33 @@ async function refresh() { try { info = await api('/api/info'); render(); } catc
 document.getElementById('saveName').onclick = async () => { info = await api('/api/rename?name=' + encodeURIComponent(document.getElementById('name').value), 'POST'); render(); };
 document.getElementById('auto').onchange = async e => { info = await api('/api/autostart?on=' + (e.target.checked ? 1 : 0), 'POST'); render(); };
 document.getElementById('openLan').onchange = async e => { info = await api('/api/open?on=' + (e.target.checked ? 1 : 0), 'POST'); render(); };
+const sendMsg = t => document.getElementById('sendMsg').textContent = t;
+async function sendFiles(list) {
+  let ok = 0;
+  for (const f of list) {
+    sendMsg('بيبعت ' + f.name + '...');
+    try {
+      const r = await (await fetch('/api/send?name=' + encodeURIComponent(f.name), { method: 'POST', body: f })).json();
+      if (!r.ok) { sendMsg('مفيش موبايل متصل دلوقتي — افتح التطبيق على الموبايل الأول.'); return; }
+      ok++;
+    } catch (e) { sendMsg('فشل إرسال ' + f.name); return; }
+  }
+  if (ok) sendMsg('اتبعت ' + ok + ' ملف للموبايل.');
+}
+const drop = document.getElementById('drop'), files = document.getElementById('files');
+document.getElementById('pick').onclick = () => files.click();
+files.onchange = () => { sendFiles([...files.files]); files.value = ''; };
+['dragenter', 'dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', ev => sendFiles([...ev.dataTransfer.files]));
+window.addEventListener('dragover', e => e.preventDefault()); window.addEventListener('drop', e => e.preventDefault());
+const pushGo = async () => {
+  const el = document.getElementById('pushTxt'); if (!el.value.trim()) return;
+  if (!(info.devices || []).some(d => d.Online)) { sendMsg('مفيش موبايل متصل دلوقتي — افتح التطبيق على الموبايل الأول.'); return; }
+  await fetch('/api/push', { method: 'POST', body: el.value }); el.value = ''; sendMsg('اتبعت للموبايل.');
+};
+document.getElementById('pushBtn').onclick = pushGo;
+document.getElementById('pushTxt').onkeydown = e => { if (e.key === 'Enter') pushGo(); };
 refresh(); setInterval(refresh, 2500);
 </script>
 </body>
