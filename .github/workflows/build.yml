@@ -1,0 +1,163 @@
+name: Build & publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  VERSION: ${{ github.run_number }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+
+      - name: Bundle phone UI into the PC program
+        shell: bash
+        run: |
+          echo "window.APP_BUILD = ${VERSION};" > www/version.js
+          rm -rf pc/www && cp -r www pc/www
+          cp assets/icon.ico pc/icon.ico
+
+      - name: Self-test on real Windows (mouse, clipboard, screenshot...)
+        shell: bash
+        continue-on-error: true
+        run: |
+          cd pc
+          go build -o selftest.exe .
+          ./selftest.exe --selftest || echo "::warning::الاختبار الذاتي على ويندوز فيه بنود فشلت — راجع اللوج"
+          rm -f selftest.exe
+
+      - name: Embed the icon into the exe
+        shell: bash
+        continue-on-error: true
+        run: |
+          go install github.com/akavel/rsrc@latest
+          "$(go env GOPATH)/bin/rsrc" -ico assets/icon.ico -arch amd64 -o pc/rsrc_windows_amd64.syso
+
+      - name: Build AswanyRemote.exe
+        shell: bash
+        run: |
+          cd pc
+          go build -trimpath -ldflags "-H=windowsgui -s -w -X main.Version=1.${VERSION}" -o AswanyRemote.exe .
+          ls -la AswanyRemote.exe
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVer=1.$env:VERSION" installer\setup.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-win
+          path: out/AswanyRemote-Setup.exe
+
+  build:
+    needs: windows
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Site
+        run: |
+          mkdir -p site-out
+          cp -r site/* site-out/
+          cp assets/icon.png assets/icon-192.png site-out/
+          echo "window.APP_BUILD = ${VERSION};" > www/version.js
+          echo "{\"build\": ${VERSION}, \"version\": \"1.${VERSION}\"}" > site-out/version.json
+          sed -i "s/__VERSION__/1.${VERSION}/g" site-out/index.html
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: desktop-win
+          path: site-out
+
+      - name: Check Windows installer
+        run: test -f site-out/AswanyRemote-Setup.exe || echo "::warning::مفيش نسخة ويندوز المرة دي"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android project
+        run: |
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          npm install --no-audit --no-fund
+          npx cap add android
+          npx capacitor-assets generate --android || echo "::warning::icons skipped"
+          node tools/patch-android.mjs "${VERSION}"
+          npx cap sync android
+
+      - name: Build APK
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          run_gradle() {
+            set +e
+            ./gradlew "$1" --no-daemon -q 2>&1 | tee ../gradle.log
+            code=${PIPESTATUS[0]}
+            set -e
+            if [ "$code" != "0" ]; then
+              grep -E "error:|What went wrong|Could not|> " ../gradle.log | head -30 | while read -r l; do echo "::error::$l"; done
+              exit "$code"
+            fi
+          }
+          if [ -n "$KEYSTORE_B64" ]; then
+            run_gradle assembleRelease
+            echo "$KEYSTORE_B64" | base64 -d > ../release.jks
+            BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+            "$BT/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk ../aligned.apk
+            "$BT/apksigner" sign --ks ../release.jks --ks-key-alias aswany --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEYSTORE_PASSWORD --out ../site-out/AswanyRemote.apk ../aligned.apk
+            rm -f ../release.jks
+          else
+            echo "::warning::مفيش KEYSTORE_B64 في الـ Secrets — هيتعمل APK بتوقيع مؤقت (التحديث فوق القديم مش هيشتغل)"
+            run_gradle assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../site-out/AswanyRemote.apk
+          fi
+          ls -la ../site-out
+
+      - uses: actions/configure-pages@v5
+        continue-on-error: true
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site-out
+
+  deploy:
+    needs: build
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

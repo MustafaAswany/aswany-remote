@@ -1,0 +1,9 @@
+node_modules/
+android/
+out/
+pc/www/
+pc/icon.ico
+pc/*.exe
+pc/*.syso
+site-out/
+*.jks

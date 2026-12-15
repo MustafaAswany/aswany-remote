@@ -1,0 +1,7 @@
+{
+  "appId": "com.aswany.remote",
+  "appName": "Aswany Remote",
+  "webDir": "www",
+  "server": { "androidScheme": "http", "cleartext": true },
+  "android": { "allowMixedContent": true, "backgroundColor": "#141110" }
+}
