@@ -449,7 +449,9 @@ void mac_window_open(const char *curl) {
             gWin.contentView = gWeb;
             [gWin center];
         }
-        [gWeb loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:s]]];
+        NSURL *want = [NSURL URLWithString:s];
+        if (!gWeb.URL || ![gWeb.URL.path isEqualToString:want.path] || ![gWeb.URL.port isEqual:want.port]) [gWeb loadRequest:[NSURLRequest requestWithURL:want]];
+        if (gWin.miniaturized) [gWin deminiaturize:nil];
         [NSApp activateIgnoringOtherApps:YES];
         [gWin makeKeyAndOrderFront:nil];
     });
@@ -464,9 +466,31 @@ static NSStatusItem *gItem;
 static NSMenu *gMenu;
 static ARTray *gTray;
 
+static BOOL dockShown(void) { return ![[NSUserDefaults standardUserDefaults] boolForKey:@"ARHideDock"]; }
+static void applyDock(void) {
+    [NSApp setActivationPolicy:dockShown() ? NSApplicationActivationPolicyRegular : NSApplicationActivationPolicyAccessory];
+}
+
 @implementation ARTray
 - (void)clicked:(NSMenuItem *)it {
+    if (it.tag == 7) {
+        [[NSUserDefaults standardUserDefaults] setBool:dockShown() forKey:@"ARHideDock"];
+        applyDock();
+        if (gWin.visible) { [NSApp activateIgnoringOtherApps:YES]; [gWin makeKeyAndOrderFront:nil]; }
+        return;
+    }
     goTrayClick((int)it.tag);
+}
+- (void)iconClicked:(id)sender {
+    NSEvent *e = NSApp.currentEvent;
+    BOOL menu = e.type == NSEventTypeRightMouseUp || e.type == NSEventTypeRightMouseDown || (e.modifierFlags & NSEventModifierFlagControl);
+    if (menu) {
+        gItem.menu = gMenu;
+        [gItem.button performClick:nil];
+        gItem.menu = nil;
+    } else {
+        goShowUI();
+    }
 }
 - (void)menuNeedsUpdate:(NSMenu *)m {
     char *s = goTrayStatus();
@@ -478,6 +502,7 @@ static ARTray *gTray;
     [m itemWithTag:4].hidden = !(f & 1);
     [m itemWithTag:2].state = (f & 2) ? NSControlStateValueOn : NSControlStateValueOff;
     [m itemWithTag:6].hidden = !(f & 4);
+    [m itemWithTag:7].state = dockShown() ? NSControlStateValueOn : NSControlStateValueOff;
 }
 @end
 
@@ -491,7 +516,7 @@ static void addItem(NSString *title, int tag) {
 void mac_tray_run(const void *icon, int iconLen) {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        applyDock();
         gTray = [ARTray new];
         if (!gWinDel) gWinDel = [ARWin new];
         NSApp.delegate = gWinDel;
@@ -504,7 +529,10 @@ void mac_tray_run(const void *icon, int iconLen) {
         } else {
             gItem.button.title = @"AR";
         }
-        gItem.button.toolTip = @"Aswany Remote";
+        gItem.button.toolTip = @"Aswany Remote — كليك يفتح البرنامج، كليك يمين للقائمة";
+        gItem.button.target = gTray;
+        gItem.button.action = @selector(iconClicked:);
+        [gItem.button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
         gMenu = [NSMenu new];
         gMenu.autoenablesItems = NO;
         gMenu.delegate = gTray;
@@ -513,15 +541,40 @@ void mac_tray_run(const void *icon, int iconLen) {
         st.enabled = NO;
         [gMenu addItem:st];
         [gMenu addItem:[NSMenuItem separatorItem]];
-        addItem(@"ربط موبايل / الإعدادات", 1);
+        addItem(@"افتح Aswany Remote", 1);
         addItem(@"اسمح بالتحكم في الماوس والكيبورد…", 6);
         addItem(@"الملفات اللي جت من الموبايل", 3);
         addItem(@"يشتغل مع تشغيل الماك", 2);
+        addItem(@"يظهر في الـ Dock", 7);
         addItem(@"تحديث جديد — ثبّته دلوقتي", 4);
         addItem(@"صفحة التحميل (تطبيق الموبايل)", 5);
         [gMenu addItem:[NSMenuItem separatorItem]];
         addItem(@"خروج", 9);
-        gItem.menu = gMenu;
+        // Main menu (shown when the app is in the Dock): Quit, plus Edit so copy/paste work in the window.
+        NSMenu *bar = [NSMenu new];
+        NSMenuItem *appI = [NSMenuItem new]; [bar addItem:appI];
+        NSMenu *appM = [[NSMenu alloc] initWithTitle:@"Aswany Remote"];
+        [appM addItemWithTitle:@"إخفاء Aswany Remote" action:@selector(hide:) keyEquivalent:@"h"];
+        [appM addItem:[NSMenuItem separatorItem]];
+        NSMenuItem *q = [[NSMenuItem alloc] initWithTitle:@"خروج من Aswany Remote" action:@selector(clicked:) keyEquivalent:@"q"];
+        q.target = gTray; q.tag = 9; [appM addItem:q];
+        appI.submenu = appM;
+        NSMenuItem *editI = [NSMenuItem new]; [bar addItem:editI];
+        NSMenu *editM = [[NSMenu alloc] initWithTitle:@"تعديل"];
+        [editM addItemWithTitle:@"تراجع" action:@selector(undo:) keyEquivalent:@"z"];
+        [editM addItemWithTitle:@"إعادة" action:@selector(redo:) keyEquivalent:@"Z"];
+        [editM addItem:[NSMenuItem separatorItem]];
+        [editM addItemWithTitle:@"قص" action:@selector(cut:) keyEquivalent:@"x"];
+        [editM addItemWithTitle:@"نسخ" action:@selector(copy:) keyEquivalent:@"c"];
+        [editM addItemWithTitle:@"لصق" action:@selector(paste:) keyEquivalent:@"v"];
+        [editM addItemWithTitle:@"تحديد الكل" action:@selector(selectAll:) keyEquivalent:@"a"];
+        editI.submenu = editM;
+        NSMenuItem *winI = [NSMenuItem new]; [bar addItem:winI];
+        NSMenu *winM = [[NSMenu alloc] initWithTitle:@"نافذة"];
+        [winM addItemWithTitle:@"قفل النافذة" action:@selector(performClose:) keyEquivalent:@"w"];
+        [winM addItemWithTitle:@"تصغير" action:@selector(performMiniaturize:) keyEquivalent:@"m"];
+        winI.submenu = winM;
+        NSApp.mainMenu = bar;
         [NSApp run];
     }
 }
