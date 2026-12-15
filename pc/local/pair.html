@@ -44,7 +44,7 @@ footer{color:var(--mut);font-size:13px;text-align:center;margin-top:24px}footer 
 <div class="wrap">
   <header>
     <div class="logo"><svg viewBox="0 0 24 24"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg></div>
-    <div><h1>Aswany Remote</h1><p>البرنامج شغال في الخلفية — هتلاقيه جنب الساعة</p></div>
+    <div><h1>Aswany Remote</h1><p>البرنامج شغال في الخلفية — هتلاقي أيقونته جنب الساعة</p></div>
     <span class="st" id="ver">شغال</span>
   </header>
   <div id="upd"></div>
@@ -70,7 +70,7 @@ footer{color:var(--mut);font-size:13px;text-align:center;margin-top:24px}footer 
       <h2>إعدادات</h2>
       <p>الاسم اللي بيظهر في الموبايل:</p>
       <div class="rowf"><input id="name" maxlength="40" style="flex:1"><button id="saveName">حفظ</button></div>
-      <label class="sw"><input type="checkbox" id="auto"> يشتغل لوحده مع الويندوز</label>
+      <label class="sw"><input type="checkbox" id="auto"> يشتغل لوحده مع تشغيل الجهاز</label>
       <div class="rowf"><a id="site" target="_blank"><button class="red">تحميل تطبيق الأندرويد</button></a></div>
     </div>
   </div>
@@ -97,7 +97,13 @@ function render() {
   const nm = document.getElementById('name'); if (document.activeElement !== nm) nm.value = info.name;
   document.getElementById('ipPick').innerHTML = info.ips.length > 1 ? 'الشبكة: <select id="ipSel">' + info.ips.map(i => `<option ${i === ipSel ? 'selected' : ''}>${i}</option>`).join('') + '</select>' : '';
   const s = document.getElementById('ipSel'); if (s) s.onchange = () => { ipSel = s.value; render(); };
-  document.getElementById('upd').innerHTML = info.update ? '<div class="warn">في تحديث جديد للبرنامج — دوس كليك يمين على أيقونة Aswany Remote جنب الساعة واختار «تحديث جديد».</div>' : (info.ips.length ? '' : '<div class="warn">الكمبيوتر مش متصل بأي شبكة. وصّله بالواي فاي أو الكابل.</div>');
+  let permW = '';
+  if (info.os === 'darwin' && info.perm) {
+    if (!info.perm.ax) permW += '<div class="warn">لازم تسمح للبرنامج يتحكم في الماوس والكيبورد: فعّل Aswany Remote في Accessibility. <button class="red" data-perm="ax">افتح الإعدادات</button></div>';
+    if (!info.perm.screen) permW += '<div class="warn">عشان تشوف شاشة الماك على الموبايل، فعّل Aswany Remote في Screen Recording، وبعدها اقفل البرنامج وافتحه تاني. <button data-perm="screen">افتح الإعدادات</button></div>';
+  }
+  document.getElementById('upd').innerHTML = permW + (info.update ? '<div class="warn">في تحديث جديد للبرنامج — افتح أيقونة Aswany Remote (جنب الساعة) واختار «تحديث جديد».</div>' : (info.ips.length ? '' : '<div class="warn">الكمبيوتر مش متصل بأي شبكة. وصّله بالواي فاي أو الكابل.</div>'));
+  document.querySelectorAll('[data-perm]').forEach(b => b.onclick = () => api('/api/perm?open=' + b.dataset.perm, 'POST'));
   const d = info.devices || [];
   document.getElementById('devs').innerHTML = d.length ? d.map(x => `<div class="dev"><b>${esc(x.Name)}</b><small class="${x.Online ? 'on' : ''}">${x.Online ? 'متصل دلوقتي' : new Date(x.Last * 1000).toLocaleDateString('ar-EG')}</small><button data-id="${esc(x.ID)}">امسح</button></div>`).join('') : '<div class="empty">لسه مفيش موبايل مربوط.</div>';
   document.querySelectorAll('#devs button').forEach(b => b.onclick = async () => { info = await api('/api/revoke?id=' + encodeURIComponent(b.dataset.id), 'POST'); render(); });

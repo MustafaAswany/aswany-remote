@@ -7,6 +7,8 @@ import (
 	"errors"
 	"image"
 	"image/jpeg"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -614,8 +616,38 @@ func beSingleInstance() bool {
 	return true
 }
 
-func beRunInstaller(path string) error {
-	return exec.Command(path, "/SILENT").Start()
+var pasteKeys = []string{"ctrl", "v"}
+
+func beZoom(d int) {
+	beKey("ctrl", true)
+	beWheel(0, d*120)
+	beKey("ctrl", false)
+}
+
+func bePerm() map[string]bool { return map[string]bool{} }
+func beOpenPerm(string)       {}
+
+func beSelfUpdate() error {
+	cl := http.Client{Timeout: 5 * time.Minute}
+	resp, err := cl.Get(pagesURL + "AswanyRemote-Setup.exe")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return errors.New("download failed")
+	}
+	p := filepath.Join(os.TempDir(), "AswanyRemote-Setup.exe")
+	f, err := os.Create(p)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, resp.Body)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	return exec.Command(p, "/SILENT").Start()
 }
 
 func stubLines(clear bool) []string { return nil }

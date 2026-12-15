@@ -85,7 +85,18 @@ let ws = null, st = { on: false, hi: null, pc: null, sid: '', exe: '', title: ''
 let pingT, lastPong = 0;
 const send = o => { if (ws && ws.readyState === 1 && st.on) ws.send(JSON.stringify(o)); };
 const raw = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
-const keys = (k, n) => send(n ? { t: 'k', k, n } : { t: 'k', k });
+const isMac = () => st.os === 'darwin';
+// Windows combo -> the Mac combo that does the same thing.
+const MAC_SPECIAL = { 'alt+tab': ['cmd', 'tab'], 'win+d': ['f11'], 'win+tab': ['ctrl', 'up'], 'win+e': ['cmd', 'space'], 'win+shift+s': ['cmd', 'shift', '4'],
+  'win+v': ['cmd', 'shift', 'v'], 'win+.': ['ctrl', 'cmd', 'space'], 'alt+f4': ['cmd', 'w'], 'win+right': ['ctrl', 'right'], 'win+left': ['ctrl', 'left'], 'win+up': ['ctrl', 'cmd', 'f'],
+  'ctrl+shift+esc': ['cmd', 'alt', 'esc'], 'ctrl+y': ['cmd', 'shift', 'z'], 'ctrl+tab': ['ctrl', 'tab'], 'ctrl+shift+tab': ['ctrl', 'shift', 'tab'], 'alt+left': ['cmd', '['], 'alt+right': ['cmd', ']'],
+  'f5': ['cmd', 'shift', 'enter'], 'shift+f5': ['cmd', 'enter'] };
+function mapKeys(k, m) {
+  if (!isMac()) return k;
+  if (m) return m;
+  return MAC_SPECIAL[k.join('+')] || k.map(x => x === 'ctrl' ? 'cmd' : x === 'win' ? 'ctrl' : x);
+}
+const keys = (k, n, m) => { k = mapKeys(k, m); send(n ? { t: 'k', k, n } : { t: 'k', k }); };
 
 function connect(pc, opts) {
   opts = opts || {};
@@ -144,7 +155,7 @@ function onMsg(m) {
     case 'bad': pinError(m); break;
     case 'paired': pcs[st.hi.id] = { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, token: m.token }; save('pcs', pcs); closeSheet(); haptic(30); break;
     case 'ok':
-      st.on = true; st.sid = m.sid; st.tries = 0; st.real = m.real;
+      st.on = true; st.sid = m.sid; st.tries = 0; st.real = m.real; st.os = m.os || 'windows';
       if (pcs[st.hi.id]) { Object.assign(pcs[st.hi.id], { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT }); save('pcs', pcs); }
       save('last', st.hi.id);
       $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title);
@@ -340,7 +351,7 @@ tap($('#pill'), () => showTab('more'));
       }
     } else if (ts.length >= 3) {
       sw.x += dx; sw.y += dy;
-      if (!sw.alt && !sw.done && Math.abs(sw.x) > 45 && Math.abs(sw.x) > Math.abs(sw.y) * 1.3) { sw.alt = true; send({ t: 'kd', k: ['alt'] }); keys(sw.x > 0 ? ['tab'] : ['shift', 'tab']); sw.x = 0; haptic(); }
+      if (!sw.alt && !sw.done && Math.abs(sw.x) > 45 && Math.abs(sw.x) > Math.abs(sw.y) * 1.3) { sw.alt = isMac() ? 'cmd' : 'alt'; send({ t: 'kd', k: [sw.alt] }); keys(sw.x > 0 ? ['tab'] : ['shift', 'tab']); sw.x = 0; haptic(); }
       else if (sw.alt && Math.abs(sw.x) > 70) { keys(sw.x > 0 ? ['tab'] : ['shift', 'tab']); sw.x = 0; haptic(); }
       else if (!sw.alt && !sw.done && Math.abs(sw.y) > 60 && Math.abs(sw.y) > Math.abs(sw.x) * 1.3) { sw.done = true; keys(sw.y < 0 ? ['win', 'tab'] : ['win', 'd']); haptic(); }
     }
@@ -351,7 +362,7 @@ tap($('#pill'), () => showTab('more'));
     const ts = e.targetTouches, now = performance.now();
     if (ts.length) { last = cent(ts); pinch0 = dist(ts); lastT = now; return; }
     clearTimeout(lp); window.__padTouch = false; last = null;
-    if (sw.alt) send({ t: 'ku', k: ['alt'] });
+    if (sw.alt) send({ t: 'ku', k: [sw.alt] });
     if (dragging) { dragging = false; send({ t: 'b', b: 0, d: 0 }); setDrag(false); }
     else if (!moved && now - t0 < 320) {
       const t = e.changedTouches[0];
@@ -439,7 +450,8 @@ kb.addEventListener('blur', () => { if (kbOpen) setTimeout(() => { if (kbOpen &&
 function showTyped(t, combo) { const el = $('#kbar .typed'); if (el) el.innerHTML = t ? (combo ? 'اختصار: ' : 'بتكتب: ') + `<b>${esc(t)}</b>` : 'اكتب بكيبورد الموبايل (عربي، إنجليزي، أو بالصوت)'; }
 function drawKbar() {
   const K = (label, k, cls) => `<button data-k="${esc(k)}" class="${cls || ''}">${label}</button>`;
-  const M = m => `<button data-m="${m}" class="${mods[m] ? 'on' : ''}">${m === 'win' ? 'Win' : m[0].toUpperCase() + m.slice(1)}</button>`;
+  const ML = isMac() ? { ctrl: '⌘ Cmd', alt: '⌥ Opt', shift: '⇧ Shift', win: '⌃ Ctrl' } : { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', win: 'Win' };
+  const M = m => `<button data-m="${m}" class="${mods[m] ? 'on' : ''}">${ML[m]}</button>`;
   $('#kbar').innerHTML = `<div class="typed"></div>
     <div class="krow">${K('Esc', 'esc')}${K('Tab', 'tab')}${M('ctrl')}${M('alt')}${M('shift')}${M('win')}${K(ic('arrow-left'), 'left')}${K(ic('arrow-up'), 'up')}${K(ic('arrow-down'), 'down')}${K(ic('arrow-right'), 'right')}${K('Del', 'del')}${K('Home', 'home')}${K('End', 'end')}${K('PgUp', 'pgup')}${K('PgDn', 'pgdn')}<button data-f="1" class="${fRow ? 'on' : ''}">F1-12</button><button data-x="1" class="x">${ic('chevron-down')}</button></div>
     ${fRow ? `<div class="krow">${Array.from({ length: 12 }, (_, i) => K('F' + (i + 1), 'f' + (i + 1))).join('')}</div>` : ''}`;
@@ -470,7 +482,7 @@ function closeKb() { if (!kbOpen) return; kbOpen = false; kb.blur(); kb.style.po
 /* ---------- smart deck ---------- */
 const deckById = id => DECKS.find(d => d.id === id) || DECKS[0];
 function matchDeck(exe) { exe = (exe || '').toLowerCase(); return (DECKS.find(d => d.match.some(m => exe.includes(m))) || DECKS[0]).id; }
-const comboLabel = k => (k || []).map(x => ({ ctrl: 'Ctrl', alt: 'Alt', shift: '⇧', win: 'Win', space: 'Space', enter: '↵', left: '←', right: '→', up: '↑', down: '↓' }[x] || x)).join(' ');
+const comboLabel = (k, m) => mapKeys(k || [], m).map(x => ({ ctrl: isMac() ? '⌃' : 'Ctrl', cmd: '⌘', alt: isMac() ? '⌥' : 'Alt', shift: '⇧', win: 'Win', space: 'Space', enter: '↵', left: '←', right: '→', up: '↑', down: '↓' }[x] || x)).join(' ');
 let jogMode = 0;
 function renderDeck() {
   const id = S.deckAuto ? matchDeck(st.exe) : S.deck, d = deckById(id), cus = custom[id] || [];
@@ -478,10 +490,10 @@ function renderDeck() {
   const el = $('#tab-deck');
   el.innerHTML = `<div class="chips"><button class="chip ${S.deckAuto ? 'on' : ''}" data-d="auto">${ic('wand-sparkles')}تلقائي</button>${DECKS.map(x => `<button class="chip ${!S.deckAuto && x.id === id ? 'on' : ''}" data-d="${x.id}"><i style="background:${x.color}"></i>${esc(x.name)}</button>`).join('')}</div>
     <div class="deckhead"><span class="badge" style="background:${d.color}">${esc(d.short)}</span><span><b>${esc(d.name)}</b><small>${S.deckAuto ? 'بيتغير لوحده حسب البرنامج المفتوح على الكمبيوتر' : 'ثابت — اختار «تلقائي» عشان يتغير لوحده'}</small></span></div>
-    <div class="grid">${d.btns.map((b, i) => `<button class="key" data-i="${i}">${esc(b.n)}<small>${esc(comboLabel(b.k))}</small></button>`).join('')}${cus.map((b, i) => `<button class="key custom" data-c="${i}">${esc(b.n)}<small>${esc(b.k ? comboLabel(b.k) : b.tx ? 'نص' : 'لينك')}</small></button>`).join('')}<button class="key add" id="addBtn">${ic('plus')}زرار جديد</button></div>
+    <div class="grid">${d.btns.map((b, i) => `<button class="key" data-i="${i}">${esc(b.n)}<small>${esc(comboLabel(b.k, b.m))}</small></button>`).join('')}${cus.map((b, i) => `<button class="key custom" data-c="${i}">${esc(b.n)}<small>${esc(b.k ? comboLabel(b.k) : b.tx ? 'نص' : 'لينك')}</small></button>`).join('')}<button class="key add" id="addBtn">${ic('plus')}زرار جديد</button></div>
     <div class="jogbox"><div id="jog"><i></i><div id="jogKnob"></div></div><div class="jogmodes">${d.jog.map((j, i) => `<button class="chip ${i === jogMode ? 'on' : ''}" data-j="${i}">${esc(j.n)}</button>`).join('')}</div></div>`;
   $$('.chips .chip', el).forEach(c => tap(c, () => { if (c.dataset.d === 'auto') S.deckAuto = true; else { S.deckAuto = false; S.deck = c.dataset.d; } saveS(); renderDeck(); }));
-  $$('.key[data-i]', el).forEach(b => tap(b, () => { keys(d.btns[+b.dataset.i].k); flash(b); }));
+  $$('.key[data-i]', el).forEach(b => tap(b, () => { const x = d.btns[+b.dataset.i]; keys(x.k, 0, x.m); flash(b); }));
   $$('.key[data-c]', el).forEach(b => {
     let lpT, held = false;
     b.addEventListener('touchstart', () => { held = false; lpT = setTimeout(() => { held = true; haptic(30); delCustom(id, +b.dataset.c); }, 600); }, { passive: true });

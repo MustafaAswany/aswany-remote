@@ -13,7 +13,7 @@ var vkTable = map[string]vkInfo{
 	"pgup": {0x21, true}, "pgdn": {0x22, true}, "end": {0x23, true}, "home": {0x24, true},
 	"left": {0x25, true}, "up": {0x26, true}, "right": {0x27, true}, "down": {0x28, true},
 	"prtsc": {0x2C, true}, "ins": {0x2D, true}, "del": {0x2E, true},
-	"win": {0x5B, true}, "menu": {0x5D, true},
+	"win": {0x5B, true}, "cmd": {0x5B, true}, "menu": {0x5D, true},
 	"num*": {0x6A, false}, "num+": {0x6B, false}, "num-": {0x6D, false}, "num.": {0x6E, false}, "num/": {0x6F, true},
 	"numlock": {0x90, true}, "scroll": {0x91, false},
 	";": {0xBA, false}, "=": {0xBB, false}, ",": {0xBC, false}, "-": {0xBD, false}, ".": {0xBE, false},

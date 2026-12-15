@@ -70,8 +70,70 @@ jobs:
           name: desktop-win
           path: out/AswanyRemote-Setup.exe
 
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: false
+
+      - name: Bundle phone UI into the PC program
+        run: |
+          echo "window.APP_BUILD = ${VERSION};" > www/version.js
+          rm -rf pc/www && cp -r www pc/www
+          cp assets/icon.ico pc/icon.ico
+
+      - name: Build (arm64 + x86_64)
+        run: |
+          cd pc
+          set +e
+          CGO_ENABLED=1 GOARCH=arm64 go build -trimpath -ldflags "-s -w -X main.Version=1.${VERSION}" -o ar-arm64 . 2>&1 | tee ../mac-build.log
+          a=${PIPESTATUS[0]}
+          CGO_ENABLED=1 GOARCH=amd64 CC="clang -arch x86_64" go build -trimpath -ldflags "-s -w -X main.Version=1.${VERSION}" -o ar-amd64 . 2>&1 | tee -a ../mac-build.log
+          b=${PIPESTATUS[0]}
+          set -e
+          if [ "$a" != "0" ] || [ "$b" != "0" ]; then
+            grep -E "error|\.go:[0-9]+|\.m:[0-9]+" ../mac-build.log | head -25 | while read -r l; do echo "::error::$l"; done
+            exit 1
+          fi
+          lipo -create -output AswanyRemote ar-arm64 ar-amd64
+          lipo -info AswanyRemote
+
+      - name: Self-test on macOS
+        continue-on-error: true
+        run: cd pc && ./AswanyRemote --selftest || echo "::warning::بعض بنود الاختبار على الماك فشلت (غالبًا صلاحيات Accessibility/Screen Recording مش متاحة على سيرفر الاختبار)"
+
+      - name: App bundle, zip and dmg
+        run: |
+          APP="out/Aswany Remote.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp pc/AswanyRemote "$APP/Contents/MacOS/AswanyRemote"
+          sed "s/__VERSION__/1.${VERSION}/g" installer/Info.plist > "$APP/Contents/Info.plist"
+          mkdir -p icon.iconset
+          for s in 16 32 128 256 512; do
+            sips -z $s $s assets/icon.png --out icon.iconset/icon_${s}x${s}.png > /dev/null
+            d=$((s*2)); sips -z $d $d assets/icon.png --out icon.iconset/icon_${s}x${s}@2x.png > /dev/null
+          done
+          iconutil -c icns icon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --verbose "$APP"
+          cd out
+          ditto -c -k --keepParent "Aswany Remote.app" AswanyRemote-mac.zip
+          mkdir dmg && cp -R "Aswany Remote.app" dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Aswany Remote" -srcfolder dmg -ov -format UDZO AswanyRemote-mac.dmg
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktop-mac
+          path: |
+            out/AswanyRemote-mac.zip
+            out/AswanyRemote-mac.dmg
+
   build:
-    needs: windows
+    needs: [windows, mac]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -89,11 +151,14 @@ jobs:
       - uses: actions/download-artifact@v4
         continue-on-error: true
         with:
-          name: desktop-win
+          pattern: desktop-*
           path: site-out
+          merge-multiple: true
 
-      - name: Check Windows installer
-        run: test -f site-out/AswanyRemote-Setup.exe || echo "::warning::مفيش نسخة ويندوز المرة دي"
+      - name: Check desktop builds
+        run: |
+          test -f site-out/AswanyRemote-Setup.exe || echo "::warning::مفيش نسخة ويندوز المرة دي"
+          test -f site-out/AswanyRemote-mac.dmg || echo "::warning::مفيش نسخة ماك المرة دي"
 
       - uses: actions/setup-node@v4
         with:
@@ -141,6 +206,7 @@ jobs:
             run_gradle assembleDebug
             cp app/build/outputs/apk/debug/app-debug.apk ../site-out/AswanyRemote.apk
           fi
+          rm -f ../site-out/*.idsig
           ls -la ../site-out
 
       - uses: actions/configure-pages@v5

@@ -33,6 +33,8 @@ h2{font-size:22px;margin:44px 0 14px}
 @media(max-width:640px){.feat{grid-template-columns:1fr}}
 .note{background:var(--s1);border:1px solid var(--line);border-inline-start:4px solid var(--red2);border-radius:14px;padding:14px 18px;color:var(--mut);font-size:14.5px;margin-top:12px}
 .note b{color:var(--tx)}
+code{display:block;background:#000;padding:10px 12px;border-radius:10px;margin:8px 0;color:#f3ebe7;font-size:13px;word-break:break-all}
+.note button{font:inherit;cursor:pointer;border:0;border-radius:8px;padding:5px 12px;background:var(--red);color:#fff;font-weight:700}
 footer{text-align:center;color:var(--mut);font-size:13.5px;margin-top:46px}footer a{color:var(--red3)}
 </style>
 </head>
@@ -41,17 +43,23 @@ footer{text-align:center;color:var(--mut);font-size:13.5px;margin-top:46px}foote
   <div class="hero">
     <img src="icon.png" alt="Aswany Remote">
     <h1>Aswany Remote</h1>
-    <p>اتحكم في الكمبيوتر من موبايلك — ماوس، كيبورد، واختصارات بتفهم إنت شغال على إيه.</p>
+    <p>اتحكم في الكمبيوتر أو الماك من موبايلك — ماوس، كيبورد، شاشة، وملفات.</p>
   </div>
+  <h2>للكمبيوتر</h2>
   <div class="dl">
-    <a href="AswanyRemote-Setup.exe" download><b>برنامج الويندوز</b><small>نزّله على الكمبيوتر · Windows 10 / 11</small></a>
-    <a href="AswanyRemote.apk" class="alt" download><b>تطبيق الأندرويد</b><small>نزّله على الموبايل · ملف APK</small></a>
+    <a href="AswanyRemote-Setup.exe" download><b>ويندوز</b><small>Windows 10 / 11 · ملف التثبيت</small></a>
+    <a href="AswanyRemote-mac.dmg" download><b>ماك</b><small>macOS 11 أو أحدث · Apple Silicon و Intel</small></a>
+  </div>
+  <h2>للموبايل</h2>
+  <div class="dl">
+    <a href="AswanyRemote.apk" class="alt" download><b>أندرويد</b><small>ملف APK · نزّله من الموبايل</small></a>
+    <a href="#iphone" class="alt"><b>آيفون</b><small>من غير تطبيق — من المتصفح بالـ QR</small></a>
   </div>
   <div class="ver">الإصدار __VERSION__ · مجاني ومن غير إعلانات</div>
 
   <h2>إزاي تشغّله</h2>
   <div class="steps">
-    <div class="card"><span class="n">1</span><b>ثبّت برنامج الويندوز</b><p>هيفتح صفحة فيها كود الربط، وهيفضل شغال جنب الساعة.</p></div>
+    <div class="card"><span class="n">1</span><b>ثبّت البرنامج على الكمبيوتر</b><p>هيفتح صفحة فيها كود الربط، وهيفضل شغال جنب الساعة.</p></div>
     <div class="card"><span class="n">2</span><b>افتح التطبيق على الموبايل</b><p>لازم الموبايل والكمبيوتر على نفس الواي فاي. التطبيق هيلاقي الكمبيوتر لوحده.</p></div>
     <div class="card"><span class="n">3</span><b>اكتب الكود مرة واحدة</b><p>بعدها بيتصل لوحده كل مرة. آيفون؟ صوّر الـ QR واشتغل من المتصفح.</p></div>
   </div>
@@ -59,8 +67,8 @@ footer{text-align:center;color:var(--mut);font-size:13.5px;margin-top:46px}foote
   <h2>بيعمل إيه</h2>
   <div class="feat">
     <div class="card"><b>تاتش باد كامل</b><p>تحريك بتسارع، سكرول بصباعين، تكبير بالقرص، سحب وإفلات، وتبديل البرامج بـ 3 صوابع.</p></div>
-    <div class="card"><b>اختصارات ذكية</b><p>الأزرار بتتغير لوحدها حسب البرنامج المفتوح: Photoshop، After Effects، Premiere، Illustrator، المتصفح، PowerPoint.</p></div>
-    <div class="card"><b>عجلة Jog</b><p>لفّها عشان تمشي فريم فريم في التايملاين، تغيّر حجم الفرشة، أو تعمل زووم.</p></div>
+    <div class="card"><b>اختصارات ذكية</b><p>الأزرار بتتغير لوحدها حسب البرنامج المفتوح: المتصفح ويوتيوب، PowerPoint و Keynote، ومشغلات الفيديو. وتقدر تضيف أزرارك.</p></div>
+    <div class="card"><b>عجلة Jog</b><p>لفّها عشان تسكرول، تعلّي الصوت، تقلّب التابات، أو تقدّم الفيديو.</p></div>
     <div class="card"><b>شاشة الكمبيوتر على الموبايل</b><p>شوف الشاشة ودوس على أي حاجة فيها وإنت بعيد عن المكتب.</p></div>
     <div class="card"><b>منبّه الريندر</b><p>الموبايل يرن ويهتز أول ما الريندر يخلص والجهاز يهدى.</p></div>
     <div class="card"><b>ملفات وكليببورد</b><p>ابعت صور وملفات للكمبيوتر، وانقل النص المنسوخ بين الجهازين.</p></div>
@@ -68,6 +76,13 @@ footer{text-align:center;color:var(--mut);font-size:13.5px;margin-top:46px}foote
     <div class="card"><b>ميديا وعروض وباور</b><p>تحكم في الصوت والفيديو، قلّب السلايدات بتايمر، واطفي الجهاز بعد وقت تحدده.</p></div>
   </div>
 
+  <h2 id="iphone">آيفون</h2>
+  <div class="note"><b>مش محتاج تطبيق:</b> افتح أيقونة Aswany Remote على الكمبيوتر ← «ربط موبايل»، وصوّر الـ QR بكاميرا الآيفون. الريموت هيفتح في Safari، ومن زرار المشاركة اختار «Add to Home Screen» عشان يبقى زي التطبيق.</div>
+
+  <h2>ملاحظات التثبيت</h2>
+  <div class="note"><b>الماك — أسهل طريقة:</b> افتح Terminal والصق السطر ده ودوس Enter، وهو هيثبّت البرنامج ويفتحه:<br><code dir="ltr" id="cmd">curl -fsSL https://mustafaaswany.github.io/aswany-remote/install-mac.sh | sh</code> <button onclick="navigator.clipboard.writeText(document.getElementById('cmd').textContent);this.textContent='اتنسخ'">نسخ</button></div>
+  <div class="note"><b>الماك — لو نزّلت ملف الـ dmg:</b> اسحب البرنامج لـ Applications. لو الماك قال إنه مش قادر يتأكد من البرنامج: افتح System Settings ← Privacy &amp; Security، وانزل لتحت ودوس <b>Open Anyway</b>.</div>
+  <div class="note"><b>الماك — أول تشغيل:</b> هيطلب إذن <b>Accessibility</b> (عشان يحرّك الماوس ويكتب)، ولو عايز تشوف الشاشة من الموبايل اسمح بـ <b>Screen Recording</b>. بعد كل تحديث ممكن يطلب الإذن تاني.</div>
   <div class="note"><b>لو ويندوز طلّع رسالة «Windows protected your PC»:</b> دوس More info وبعدها Run anyway. الرسالة بتظهر لأي برنامج جديد مش متسجل عند مايكروسوفت.</div>
   <div class="note"><b>لو الأندرويد منع التثبيت:</b> اسمح بـ «تثبيت تطبيقات من المصدر ده» للمتصفح، وارجع دوس على الملف.</div>
 

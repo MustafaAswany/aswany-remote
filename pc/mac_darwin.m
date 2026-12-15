@@ -1,0 +1,386 @@
+// macOS backend for Aswany Remote: input injection, screen capture, apps, stats, menu-bar icon.
+#import <Cocoa/Cocoa.h>
+#import <ApplicationServices/ApplicationServices.h>
+#include <mach/mach.h>
+#include <sys/sysctl.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include "mac_darwin.h"
+#include "_cgo_export.h"
+
+static CGEventFlags gFlags = 0;
+static int gBtnDown[3];
+static double gLastClickT[3];
+static int gClickCnt[3];
+static CGPoint gLastClickP;
+
+static double nowSec(void) { return [NSDate timeIntervalSinceReferenceDate]; }
+
+static CGPoint curPos(void) {
+    CGEventRef e = CGEventCreate(NULL);
+    CGPoint p = CGEventGetLocation(e);
+    CFRelease(e);
+    return p;
+}
+
+static CGDirectDisplayID displayAt(CGPoint p) {
+    CGDirectDisplayID d = 0;
+    uint32_t n = 0;
+    CGGetDisplaysWithPoint(p, 1, &d, &n);
+    if (n == 0) d = CGMainDisplayID();
+    return d;
+}
+
+void mac_cursor(double *x, double *y) {
+    CGPoint p = curPos();
+    *x = p.x;
+    *y = p.y;
+}
+
+void mac_display(double x, double y, double *l, double *t, double *w, double *h) {
+    CGRect r = CGDisplayBounds(displayAt(CGPointMake(x, y)));
+    *l = r.origin.x;
+    *t = r.origin.y;
+    *w = r.size.width;
+    *h = r.size.height;
+}
+
+static void postMouse(CGEventType type, CGPoint p, CGMouseButton b, int clicks) {
+    CGEventRef e = CGEventCreateMouseEvent(NULL, type, p, b);
+    if (!e) return;
+    if (clicks > 0) CGEventSetIntegerValueField(e, kCGMouseEventClickState, clicks);
+    CGEventSetFlags(e, gFlags);
+    CGEventPost(kCGHIDEventTap, e);
+    CFRelease(e);
+}
+
+static void moveTo(CGPoint q) {
+    CGEventType t = kCGEventMouseMoved;
+    CGMouseButton b = kCGMouseButtonLeft;
+    if (gBtnDown[0]) {
+        t = kCGEventLeftMouseDragged;
+    } else if (gBtnDown[1]) {
+        t = kCGEventRightMouseDragged;
+        b = kCGMouseButtonRight;
+    } else if (gBtnDown[2]) {
+        t = kCGEventOtherMouseDragged;
+        b = kCGMouseButtonCenter;
+    }
+    postMouse(t, q, b, 0);
+}
+
+void mac_move(double dx, double dy) {
+    CGPoint p = curPos();
+    CGPoint q = CGPointMake(p.x + dx, p.y + dy);
+    uint32_t n = 0;
+    CGDirectDisplayID d;
+    CGGetDisplaysWithPoint(q, 1, &d, &n);
+    if (n == 0) {
+        // Keep the pointer on the screen it is on.
+        CGRect r = CGDisplayBounds(displayAt(p));
+        q.x = fmin(fmax(q.x, r.origin.x), r.origin.x + r.size.width - 1);
+        q.y = fmin(fmax(q.y, r.origin.y), r.origin.y + r.size.height - 1);
+    }
+    moveTo(q);
+}
+
+void mac_moveto(double x, double y) { moveTo(CGPointMake(x, y)); }
+
+void mac_button(int b, int down) {
+    if (b < 0 || b > 2) return;
+    CGPoint p = curPos();
+    CGEventType t;
+    CGMouseButton mb;
+    if (b == 0) {
+        t = down ? kCGEventLeftMouseDown : kCGEventLeftMouseUp;
+        mb = kCGMouseButtonLeft;
+    } else if (b == 1) {
+        t = down ? kCGEventRightMouseDown : kCGEventRightMouseUp;
+        mb = kCGMouseButtonRight;
+    } else {
+        t = down ? kCGEventOtherMouseDown : kCGEventOtherMouseUp;
+        mb = kCGMouseButtonCenter;
+    }
+    if (down) {
+        double n = nowSec();
+        // macOS needs the click count on the event itself for double and triple clicks.
+        if (n - gLastClickT[b] < 0.45 && hypot(p.x - gLastClickP.x, p.y - gLastClickP.y) < 6) gClickCnt[b]++;
+        else gClickCnt[b] = 1;
+        gLastClickT[b] = n;
+        gLastClickP = p;
+    }
+    gBtnDown[b] = down;
+    postMouse(t, p, mb, gClickCnt[b] ? gClickCnt[b] : 1);
+}
+
+void mac_scroll(int dx, int dy) {
+    CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, (int32_t)dy, (int32_t)dx);
+    if (!e) return;
+    CGEventSetFlags(e, gFlags);
+    CGEventPost(kCGHIDEventTap, e);
+    CFRelease(e);
+}
+
+static CGEventFlags flagFor(int kc) {
+    switch (kc) {
+    case 55: case 54: return kCGEventFlagMaskCommand;
+    case 56: case 60: return kCGEventFlagMaskShift;
+    case 58: case 61: return kCGEventFlagMaskAlternate;
+    case 59: case 62: return kCGEventFlagMaskControl;
+    }
+    return 0;
+}
+
+void mac_key(int kc, int down) {
+    CGEventFlags f = flagFor(kc);
+    if (f) {
+        if (down) gFlags |= f;
+        else gFlags &= ~f;
+    }
+    CGEventRef e = CGEventCreateKeyboardEvent(NULL, (CGKeyCode)kc, down ? true : false);
+    if (!e) return;
+    CGEventFlags fl = gFlags;
+    if (kc >= 123 && kc <= 126) fl |= kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn;
+    else if (kc == 114 || kc == 115 || kc == 116 || kc == 117 || kc == 119 || kc == 121) fl |= kCGEventFlagMaskSecondaryFn;
+    CGEventSetFlags(e, fl);
+    CGEventPost(kCGHIDEventTap, e);
+    CFRelease(e);
+}
+
+void mac_text(const char *s) {
+    @autoreleasepool {
+        NSString *str = [NSString stringWithUTF8String:s];
+        if (!str) return;
+        NSUInteger i = 0;
+        while (i < str.length) {
+            NSRange r = [str rangeOfComposedCharacterSequenceAtIndex:i];
+            UniChar buf[16];
+            NSUInteger len = r.length > 16 ? 16 : r.length;
+            [str getCharacters:buf range:NSMakeRange(r.location, len)];
+            for (int down = 1; down >= 0; down--) {
+                CGEventRef e = CGEventCreateKeyboardEvent(NULL, 0, down ? true : false);
+                if (!e) continue;
+                CGEventSetFlags(e, 0);
+                CGEventKeyboardSetUnicodeString(e, len, buf);
+                CGEventPost(kCGHIDEventTap, e);
+                CFRelease(e);
+            }
+            i = r.location + r.length;
+        }
+    }
+}
+
+void mac_media(int key) {
+    @autoreleasepool {
+        for (int down = 1; down >= 0; down--) {
+            NSEvent *ev = [NSEvent otherEventWithType:NSEventTypeSystemDefined
+                                             location:NSZeroPoint
+                                        modifierFlags:(down ? 0xa00 : 0xb00)
+                                            timestamp:0
+                                         windowNumber:0
+                                              context:nil
+                                              subtype:8
+                                                data1:((key << 16) | ((down ? 0xa : 0xb) << 8))
+                                                data2:-1];
+            CGEventRef ce = [ev CGEvent];
+            if (ce) CGEventPost(kCGHIDEventTap, ce);
+        }
+    }
+}
+
+int mac_shot(int maxW, unsigned char **out, int *ow, int *oh, double *l, double *t, double *sw, double *sh, double *cx, double *cy) {
+    CGPoint p = curPos();
+    CGDirectDisplayID d = displayAt(p);
+    CGRect r = CGDisplayBounds(d);
+    *l = r.origin.x;
+    *t = r.origin.y;
+    *sw = r.size.width;
+    *sh = r.size.height;
+    *cx = p.x - r.origin.x;
+    *cy = p.y - r.origin.y;
+    if (!CGPreflightScreenCaptureAccess()) return -2;
+    CGImageRef img = CGDisplayCreateImage(d);
+    if (!img) return -1;
+    size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+    if (w == 0 || h == 0) {
+        CGImageRelease(img);
+        return -1;
+    }
+    int tw = (int)w > maxW ? maxW : (int)w;
+    int th = (int)((double)h * tw / w);
+    if (th < 1) th = 1;
+    unsigned char *buf = malloc((size_t)tw * th * 4);
+    if (!buf) {
+        CGImageRelease(img);
+        return -1;
+    }
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(buf, tw, th, 8, tw * 4, cs, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) {
+        free(buf);
+        CGImageRelease(img);
+        return -1;
+    }
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, tw, th), img);
+    CGContextRelease(ctx);
+    CGImageRelease(img);
+    *out = buf;
+    *ow = tw;
+    *oh = th;
+    return 0;
+}
+
+void mac_free(void *p) { free(p); }
+
+int mac_ax_trusted(int prompt) {
+    @autoreleasepool {
+        NSDictionary *o = @{(__bridge id)kAXTrustedCheckOptionPrompt : @(prompt ? YES : NO)};
+        return AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)o) ? 1 : 0;
+    }
+}
+
+int mac_screen_ok(void) { return CGPreflightScreenCaptureAccess() ? 1 : 0; }
+
+void mac_screen_request(void) { CGRequestScreenCaptureAccess(); }
+
+char *mac_front(void) {
+    @autoreleasepool {
+        NSRunningApplication *a = [[NSWorkspace sharedWorkspace] frontmostApplication];
+        NSString *n = a.localizedName ?: @"";
+        return strdup(n.UTF8String ?: "");
+    }
+}
+
+char *mac_running(void) {
+    @autoreleasepool {
+        NSMutableString *s = [NSMutableString string];
+        for (NSRunningApplication *a in [[NSWorkspace sharedWorkspace] runningApplications]) {
+            if (a.activationPolicy != NSApplicationActivationPolicyRegular || a.terminated) continue;
+            NSString *n = [[a.localizedName ?: @"" stringByReplacingOccurrencesOfString:@"\t" withString:@" "] stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+            if ([n isEqualToString:@"Finder"]) continue;
+            [s appendFormat:@"%d\t%@\n", (int)a.processIdentifier, n];
+        }
+        return strdup(s.UTF8String ?: "");
+    }
+}
+
+void mac_activate(int pid) {
+    @autoreleasepool {
+        NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (!a) return;
+        [a unhide];
+        [a activateWithOptions:NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps];
+    }
+}
+
+void mac_appop(int pid, int op) {
+    @autoreleasepool {
+        NSRunningApplication *a = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+        if (!a) return;
+        if (op == 0) [a terminate];
+        else if (op == 1) [a hide];
+        else {
+            [a unhide];
+            [a activateWithOptions:NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps];
+        }
+    }
+}
+
+void mac_stats(int *cpu, int *ram) {
+    static uint64_t prevBusy = 0, prevTotal = 0;
+    host_cpu_load_info_data_t info;
+    mach_msg_type_number_t c = HOST_CPU_LOAD_INFO_COUNT;
+    if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&info, &c) == KERN_SUCCESS) {
+        uint64_t busy = (uint64_t)info.cpu_ticks[CPU_STATE_USER] + info.cpu_ticks[CPU_STATE_NICE] + info.cpu_ticks[CPU_STATE_SYSTEM];
+        uint64_t total = busy + info.cpu_ticks[CPU_STATE_IDLE];
+        if (prevTotal && total > prevTotal && busy >= prevBusy) *cpu = (int)((busy - prevBusy) * 100 / (total - prevTotal));
+        prevBusy = busy;
+        prevTotal = total;
+    }
+    vm_statistics64_data_t vm;
+    mach_msg_type_number_t vc = HOST_VM_INFO64_COUNT;
+    if (host_statistics64(mach_host_self(), HOST_VM_INFO64, (host_info64_t)&vm, &vc) == KERN_SUCCESS) {
+        uint64_t mem = 0;
+        size_t len = sizeof(mem);
+        sysctlbyname("hw.memsize", &mem, &len, NULL, 0);
+        vm_size_t ps = 0;
+        host_page_size(mach_host_self(), &ps);
+        uint64_t used = ((uint64_t)vm.internal_page_count - vm.purgeable_count + vm.wire_count + vm.compressor_page_count) * ps;
+        if (mem) {
+            int v = (int)(used * 100 / mem);
+            *ram = v < 0 ? 0 : v > 100 ? 100 : v;
+        }
+    }
+}
+
+// ---------------- menu-bar icon ----------------
+
+@interface ARTray : NSObject <NSMenuDelegate>
+@end
+
+static NSStatusItem *gItem;
+static NSMenu *gMenu;
+static ARTray *gTray;
+
+@implementation ARTray
+- (void)clicked:(NSMenuItem *)it {
+    goTrayClick((int)it.tag);
+}
+- (void)menuNeedsUpdate:(NSMenu *)m {
+    char *s = goTrayStatus();
+    if (s) {
+        [m itemWithTag:100].title = [NSString stringWithUTF8String:s] ?: @"Aswany Remote";
+        free(s);
+    }
+    int f = goTrayFlags();
+    [m itemWithTag:4].hidden = !(f & 1);
+    [m itemWithTag:2].state = (f & 2) ? NSControlStateValueOn : NSControlStateValueOff;
+    [m itemWithTag:6].hidden = !(f & 4);
+}
+@end
+
+static void addItem(NSString *title, int tag) {
+    NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:title action:@selector(clicked:) keyEquivalent:@""];
+    it.target = gTray;
+    it.tag = tag;
+    [gMenu addItem:it];
+}
+
+void mac_tray_run(const void *icon, int iconLen) {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        gTray = [ARTray new];
+        gItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSSquareStatusItemLength];
+        NSImage *img = [[NSImage alloc] initWithData:[NSData dataWithBytes:icon length:iconLen]];
+        if (img) {
+            img.size = NSMakeSize(18, 18);
+            img.template = YES;
+            gItem.button.image = img;
+        } else {
+            gItem.button.title = @"AR";
+        }
+        gItem.button.toolTip = @"Aswany Remote";
+        gMenu = [NSMenu new];
+        gMenu.autoenablesItems = NO;
+        gMenu.delegate = gTray;
+        NSMenuItem *st = [[NSMenuItem alloc] initWithTitle:@"Aswany Remote" action:nil keyEquivalent:@""];
+        st.tag = 100;
+        st.enabled = NO;
+        [gMenu addItem:st];
+        [gMenu addItem:[NSMenuItem separatorItem]];
+        addItem(@"ربط موبايل / الإعدادات", 1);
+        addItem(@"اسمح بالتحكم في الماوس والكيبورد…", 6);
+        addItem(@"الملفات اللي جت من الموبايل", 3);
+        addItem(@"يشتغل مع تشغيل الماك", 2);
+        addItem(@"تحديث جديد — ثبّته دلوقتي", 4);
+        addItem(@"صفحة التحميل (تطبيق الموبايل)", 5);
+        [gMenu addItem:[NSMenuItem separatorItem]];
+        addItem(@"خروج", 9);
+        gItem.menu = gMenu;
+        [NSApp run];
+    }
+}

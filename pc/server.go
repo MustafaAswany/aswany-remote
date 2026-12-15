@@ -19,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -260,6 +261,10 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			s.cfg.Name = n
 			s.save()
 		}
+	case "/api/perm":
+		s.mu.Unlock()
+		beOpenPerm(q.Get("open"))
+		s.mu.Lock()
 	case "/api/autostart":
 		s.mu.Unlock()
 		beAutostartSet(q.Get("on") == "1")
@@ -291,6 +296,8 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	out["autostart"] = beAutostartGet()
+	out["os"] = runtime.GOOS
+	out["perm"] = bePerm()
 	json.NewEncoder(w).Encode(out)
 }
 
@@ -457,7 +464,7 @@ func (s *Server) welcome(c *client) {
 	c.authed = true
 	c.sid = randHex(16)
 	exe, title := beActive()
-	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend})
+	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
 }
 
@@ -593,9 +600,11 @@ func (s *Server) handle(c *client, m *msg) {
 			beWheel(int(ix), int(iy))
 		}
 	case "z":
-		beKey("ctrl", true)
-		beWheel(0, m.D*120)
-		beKey("ctrl", false)
+		if m.D > 0 {
+			beZoom(1)
+		} else {
+			beZoom(-1)
+		}
 	case "abs":
 		if m.X < 0 || m.X > 1 || m.Y < 0 || m.Y > 1 {
 			return
@@ -645,7 +654,7 @@ func (s *Server) handle(c *client, m *msg) {
 			ok := beClipSet(m.S)
 			if ok && m.Paste {
 				time.Sleep(60 * time.Millisecond)
-				tapKeys([]string{"ctrl", "v"})
+				tapKeys(pasteKeys)
 			}
 			c.send(map[string]any{"t": "clipok", "ok": ok})
 		}
@@ -813,25 +822,4 @@ func buildNumber() int {
 	return n
 }
 
-func (s *Server) RunUpdate() error {
-	cl := http.Client{Timeout: 5 * time.Minute}
-	resp, err := cl.Get(pagesURL + "AswanyRemote-Setup.exe")
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("http %d", resp.StatusCode)
-	}
-	p := filepath.Join(os.TempDir(), "AswanyRemote-Setup.exe")
-	f, err := os.Create(p)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, resp.Body)
-	f.Close()
-	if err != nil {
-		return err
-	}
-	return beRunInstaller(p)
-}
+func (s *Server) RunUpdate() error { return beSelfUpdate() }
