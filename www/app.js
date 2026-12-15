@@ -16,7 +16,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /* ---------- storage & settings ---------- */
 const load = (k, d) => { try { const v = localStorage.getItem('ar.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const save = (k, v) => { try { localStorage.setItem('ar.' + k, JSON.stringify(v)); } catch (e) {} };
-const S = Object.assign({ speed: 1.6, scroll: 1, natural: true, accel: true, haptic: true, buttons: true, volkeys: true, awake: true, deckAuto: true, deck: 'general', jog: {}, shotQ: 1, clipSync: true, callPause: false, callResume: false, lefty: false, airFlip: false, air: false }, load('set', {}));
+const S = Object.assign({ speed: 1.6, scroll: 1, natural: true, accel: true, haptic: true, buttons: true, volkeys: true, awake: true, deckAuto: true, deck: 'general', jog: {}, shotQ: 1, clipSync: true, callPause: false, callResume: false, lefty: false, airFlip: false, air: false, theme: 'red' }, load('set', {}));
 S.air = false; // never start in air mode
 const saveS = () => save('set', S);
 let pcs = load('pcs', {});       // id -> {name, ip, port, token, macs}
@@ -886,9 +886,13 @@ function setVolume(v, fromKeys) {
   if (fromKeys) { toast('صوت الكمبيوتر ' + v + '%'); haptic(8); }
   nat('setRemoteVolume', { vol: v }).catch(() => {});
 }
-// Accent color taken from the cover art.
+// App color: a fixed theme, or taken from the cover art of what is playing.
+const THEMES = { red: ['#c4554e', '#9E3E39', 'أحمر'], blue: ['#4f8ff7', '#2b5fb8', 'أزرق'], green: ['#34c27b', '#1f7f50', 'أخضر'], purple: ['#a970ff', '#6b3fc4', 'بنفسجي'], orange: ['#f5a524', '#b8730a', 'برتقالي'], pink: ['#ff5c9a', '#b8306a', 'بينك'] };
+const setAcc = (a, b) => { document.documentElement.style.setProperty('--acc', a); document.documentElement.style.setProperty('--acc2', b); };
+function applyTheme() { if (S.theme === 'art') artAccent(media.art); else { const t = THEMES[S.theme] || THEMES.red; setAcc(t[0], t[1]); } }
 function artAccent(src) {
-  const set = (a, b) => { document.documentElement.style.setProperty('--acc', a); document.documentElement.style.setProperty('--acc2', b); };
+  if (S.theme !== 'art') return applyTheme();
+  const set = setAcc;
   if (!src) { set('#c4554e', '#9E3E39'); return; }
   const img = new Image(); img.crossOrigin = 'anonymous';
   img.onload = () => {
@@ -1322,6 +1326,7 @@ function renderSettings() {
   <div class="card"><h3>${ic('laptop')}${esc(st.hi ? st.hi.name : '')}</h3>
     <div class="kv"><span>العنوان</span><b dir="ltr">${esc(st.pc ? st.pc.ip : '')}</b></div><div class="kv"><span>النظام</span><b>${isMac() ? 'ماك' : 'ويندوز'}</b></div><div class="kv"><span>سرعة الاستجابة</span><b dir="ltr">${st.ping ? st.ping + ' ms' : '—'}</b></div>
     <div class="row" style="margin-top:10px"><button class="btn alt block" id="dc">${ic('unplug')}اقطع الاتصال</button><button class="btn alt block" id="forget">${ic('trash-2')}انسى الكمبيوتر</button></div></div>
+  <div class="card"><h3>${ic('sparkles')}لون التطبيق</h3><div class="chips" style="flex-wrap:wrap">${Object.entries(THEMES).map(([k, t]) => `<button class="chip ${S.theme === k ? 'on' : ''}" data-th="${k}"><i class="c" style="background:${t[0]}"></i>${t[2]}</button>`).join('')}<button class="chip ${S.theme === 'art' ? 'on' : ''}" data-th="art">${ic('image')}لون صورة الأغنية</button></div><p class="note">«لون صورة الأغنية» بيغيّر ألوان الميديا ولوحة اللمس حسب غلاف اللي شغال.</p></div>
   <div class="card"><h3>${ic('mouse-pointer-2')}الماوس</h3>
     <div class="rng"><span>سرعة الماوس</span><input type="range" id="sSpeed" min="0.6" max="3.5" step="0.1" value="${S.speed}"></div>
     <div class="rng"><span>سرعة السكرول</span><input type="range" id="sScroll" min="0.3" max="3" step="0.1" value="${S.scroll}"></div>
@@ -1334,6 +1339,7 @@ function renderSettings() {
   tap($('#dc'), () => { userLeft = true; disconnect(); });
   tap($('#forget'), () => { if (st.hi) { delete pcs[st.hi.id]; save('pcs', pcs); } userLeft = true; disconnect(); toast('اتمسح — هتحتاج كود ربط جديد المرة الجاية'); });
   tap($('#outH'), outsideHelp);
+  $$('[data-th]', el).forEach(b => tap(b, () => { S.theme = b.dataset.th; saveS(); applyTheme(); renderSettings(); }));
   $('#sSpeed').addEventListener('input', e => { S.speed = +e.target.value; saveS(); });
   $('#sScroll').addEventListener('input', e => { S.scroll = +e.target.value; saveS(); });
   const tog = (id, key, after) => { const b = $(id); if (b) tap(b, () => { S[key] = !S[key]; saveS(); b.classList.toggle('on', S[key]); if (after) after(); }); };
@@ -1362,7 +1368,7 @@ checkAppUpdate(); setInterval(checkAppUpdate, 3600000);
 
 /* ---------- boot ---------- */
 document.addEventListener('contextmenu', e => { if (!e.target.closest('input,textarea,.bub')) e.preventDefault(); });
-padHint();
+padHint(); applyTheme();
 if (WEB) { ['#manual', '#rescan', '#qrBtn', '#wolList', '#getPc'].forEach(s => $(s).classList.add('hidden')); $('#scanLabel').textContent = 'بيتصل...'; webConnect(); }
 else showConnect();
 })();

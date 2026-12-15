@@ -92,6 +92,8 @@ jobs:
           cp assets/icon.ico pc/icon.ico
 
       - name: Build (arm64 + x86_64)
+        env:
+          CGO_LDFLAGS_ALLOW: '-weak_framework'
         run: |
           cd pc
           set +e
