@@ -148,9 +148,9 @@ function onMsg(m) {
       const known = pcs[m.id];
       if (known && known.token) raw({ t: 'auth', id: dev.id, mac: hmacHex(known.token, m.nonce) });
       else if (st.qk) { raw({ t: 'pair', id: dev.id, name: dev.name, qk: st.qk }); st.qk = ''; }
-      else raw({ t: 'pairreq', name: dev.name });
+      else raw({ t: 'pairreq', id: dev.id, name: dev.name });
       break; }
-    case 'unknown': if (pcs[st.hi.id]) { delete pcs[st.hi.id].token; save('pcs', pcs); } raw({ t: 'pairreq', name: dev.name }); break;
+    case 'unknown': if (pcs[st.hi.id]) { delete pcs[st.hi.id].token; save('pcs', pcs); } raw({ t: 'pairreq', id: dev.id, name: dev.name }); break;
     case 'needpin': askPin(); break;
     case 'bad': pinError(m); break;
     case 'paired': pcs[st.hi.id] = { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, token: m.token }; save('pcs', pcs); closeSheet(); haptic(30); break;

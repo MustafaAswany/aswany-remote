@@ -48,6 +48,7 @@ type Config struct {
 	Name         string             `json:"name"`
 	Devices      map[string]*Device `json:"devices"`
 	FirstRunDone bool               `json:"firstRunDone"`
+	OpenLAN      bool               `json:"openLan"`
 }
 
 type client struct {
@@ -265,6 +266,9 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.mu.Unlock()
 		beOpenPerm(q.Get("open"))
 		s.mu.Lock()
+	case "/api/open":
+		s.cfg.OpenLAN = q.Get("on") == "1"
+		s.save()
 	case "/api/autostart":
 		s.mu.Unlock()
 		beAutostartSet(q.Get("on") == "1")
@@ -292,7 +296,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	out := map[string]any{
 		"name": s.cfg.Name, "port": s.port, "pin": s.pin, "key": s.qrKey, "ips": localIPs(),
 		"devices": devs, "ver": Version, "update": s.updBuild, "site": pagesURL,
-		"locked": time.Now().Before(s.pinLock),
+		"locked": time.Now().Before(s.pinLock), "openLan": s.cfg.OpenLAN,
 	}
 	s.mu.Unlock()
 	out["autostart"] = beAutostartGet()
@@ -403,6 +407,16 @@ type msg struct {
 	I     int      `json:"i"`
 }
 
+// privateAddr reports whether a remote address is on a local network (not the internet).
+func privateAddr(remote string) bool {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast())
+}
+
 func cleanName(n string) string {
 	n = strings.TrimSpace(n)
 	if len(n) > 60 {
@@ -492,6 +506,21 @@ func (s *Server) preAuth(c *client, m *msg, nonce string) {
 			c.send(map[string]any{"t": "unknown"})
 		}
 	case "pairreq":
+		s.mu.Lock()
+		open := s.cfg.OpenLAN
+		s.mu.Unlock()
+		if open && privateAddr(c.remote) && len(m.ID) >= 8 && len(m.ID) <= 64 {
+			// "Same Wi-Fi, no code" mode: trust any phone on the local network.
+			s.mu.Lock()
+			tok := randHex(24)
+			c.devID, c.name = m.ID, cleanName(m.Name)
+			s.cfg.Devices[m.ID] = &Device{Name: c.name, Token: tok, Last: time.Now().Unix()}
+			s.save()
+			s.mu.Unlock()
+			c.send(map[string]any{"t": "paired", "token": tok})
+			s.welcome(c)
+			return
+		}
 		go s.popPairPage()
 		c.send(map[string]any{"t": "needpin"})
 	case "pair":

@@ -71,6 +71,8 @@ footer{color:var(--mut);font-size:13px;text-align:center;margin-top:24px}footer 
       <p>الاسم اللي بيظهر في الموبايل:</p>
       <div class="rowf"><input id="name" maxlength="40" style="flex:1"><button id="saveName">حفظ</button></div>
       <label class="sw"><input type="checkbox" id="auto"> يشتغل لوحده مع تشغيل الجهاز</label>
+      <label class="sw"><input type="checkbox" id="openLan"> اتصال من غير كود لأي موبايل على نفس الواي فاي</label>
+      <p id="openWarn" style="color:var(--mut);font-size:12.5px;margin-top:4px;display:none">مريح في البيت. ما تشغّلوش على واي فاي الشغل أو كافيه، لأن أي حد على نفس الشبكة ومعاه التطبيق يقدر يتحكم في جهازك.</p>
       <div class="rowf"><a id="site" target="_blank"><button class="red">تحميل تطبيق الأندرويد</button></a></div>
     </div>
   </div>
@@ -94,6 +96,8 @@ function render() {
   document.getElementById('ver').textContent = 'شغال · إصدار ' + info.ver;
   document.getElementById('site').href = info.site;
   document.getElementById('auto').checked = info.autostart;
+  document.getElementById('openLan').checked = !!info.openLan;
+  document.getElementById('openWarn').style.display = info.openLan ? 'block' : 'none';
   const nm = document.getElementById('name'); if (document.activeElement !== nm) nm.value = info.name;
   document.getElementById('ipPick').innerHTML = info.ips.length > 1 ? 'الشبكة: <select id="ipSel">' + info.ips.map(i => `<option ${i === ipSel ? 'selected' : ''}>${i}</option>`).join('') + '</select>' : '';
   const s = document.getElementById('ipSel'); if (s) s.onchange = () => { ipSel = s.value; render(); };
@@ -112,6 +116,7 @@ function render() {
 async function refresh() { try { info = await api('/api/info'); render(); } catch (e) { document.getElementById('ver').textContent = 'البرنامج مقفول'; } }
 document.getElementById('saveName').onclick = async () => { info = await api('/api/rename?name=' + encodeURIComponent(document.getElementById('name').value), 'POST'); render(); };
 document.getElementById('auto').onchange = async e => { info = await api('/api/autostart?on=' + (e.target.checked ? 1 : 0), 'POST'); render(); };
+document.getElementById('openLan').onchange = async e => { info = await api('/api/open?on=' + (e.target.checked ? 1 : 0), 'POST'); render(); };
 refresh(); setInterval(refresh, 2500);
 </script>
 </body>
