@@ -191,6 +191,7 @@ function onMsg(m) {
     case 'chatlist': onChatList(m); break;
     case 'chatmsg': onChatMsg(m.m); break;
     case 'chatclear': chat = []; saveChat(); renderChat(); break;
+    case 'pad': drvPadMsg(m); break;
     case 'kicked':
       if (m.forget && st.hi) { delete pcs[st.hi.id]; save('pcs', pcs); }
       userLeft = true; disconnect(); toast(m.forget ? 'الكمبيوتر شال الموبايل ده من الأجهزة المربوطة' : 'الكمبيوتر قطع الاتصال'); break;
@@ -700,24 +701,34 @@ const DGAMES = {
   ets2: { n: 'Euro Truck 2', ic: 'truck', mouse: true,
     top: [['gd', 'chevrons-down', 'ctrl', '', 'غيار −'], ['bl', 'arrow-big-left', '[', 'blink', 'شمال'], ['haz', 'triangle-alert', 'f', 'blink', 'انتظار'], ['br', 'arrow-big-right', ']', 'blink', 'يمين'], ['gu', 'chevrons-up', 'shift', '', 'غيار +']],
     bot: [['park', 'circle-parking', 'space', 'tog', 'فرامل يد'], ['lt', 'lightbulb', 'l', '', 'نور'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس'], ['eng', 'key-round', 'e', '', 'موتور'], ['trl', 'link', 't', '', 'مقطورة'], ['cru', 'gauge', 'c', 'tog', 'مثبت'], ['cam', 'video', 'cam', '', 'كاميرا']] },
+  fh: { n: 'Forza Horizon', ic: 'car-front',
+    top: [['gd', 'chevrons-down', 'q', '', 'غيار −', 'x'], ['radp', 'chevron-left', '-', '', 'راديو', 'dl'], ['cam', 'video', 'tab', '', 'كاميرا', 'rb'], ['radn', 'chevron-right', '=', '', 'راديو', 'dr'], ['gu', 'chevrons-up', 'e', '', 'غيار +', 'b']],
+    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد', 'a'], ['rew', 'history', 'r', '', 'رجّع الزمن', 'y'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس', 'ls'], ['back', 'undo-2', 'b', 'hold', 'ورايا', 'rs'], ['map', 'globe', 'm', '', 'خريطة', 'back'], ['menu', 'pause', 'esc', '', 'قايمة', 'start']] },
   gta: { n: 'GTA V', ic: 'car-front',
-    top: [['rad', 'radio', '.', '', 'راديو'], ['cine', 'clapperboard', 'r', '', 'سينما'], ['cam', 'video', 'v', '', 'كاميرا'], ['back', 'undo-2', 'c', 'hold', 'ورايا']],
-    bot: [['exit', 'log-out', 'f', '', 'انزل'], ['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['lt', 'lightbulb', 'h', '', 'نور'], ['horn', 'megaphone', 'e', 'hold', 'كلاكس'], ['duck', 'chevron-down', 'x', 'hold', 'وطّي'], ['wpn', 'crosshair', 'tab', '', 'سلاح']] },
+    top: [['rad', 'radio', '.', '', 'راديو', 'dl'], ['cine', 'clapperboard', 'r', '', 'سينما', 'b'], ['cam', 'video', 'v', '', 'كاميرا', 'back'], ['back', 'undo-2', 'c', 'hold', 'ورايا', 'rs']],
+    bot: [['exit', 'log-out', 'f', '', 'انزل', 'y'], ['hb', 'circle-parking', 'space', 'hold', 'فرامل يد', 'rb'], ['lt', 'lightbulb', 'h', '', 'نور', 'dr'], ['horn', 'megaphone', 'e', 'hold', 'كلاكس', 'ls'], ['duck', 'chevron-down', 'x', 'hold', 'وطّي', 'a'], ['wpn', 'crosshair', 'tab', '', 'سلاح', 'x']] },
   sd: { n: 'Sleeping Dogs', ic: 'car-front',
     top: [['radp', 'chevron-left', 'left', '', 'راديو'], ['radn', 'chevron-right', 'right', '', 'راديو'], ['back', 'undo-2', 'v', 'hold', 'ورايا']],
     bot: [['exit', 'log-out', 'e', '', 'انزل'], ['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['ram', 'zap', 'shift', 'hold', 'خبط'], ['hij', 'rocket', 'q', 'hold', 'نطّ'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس']] },
   dsf: { n: 'Driver SF', ic: 'car-front',
-    top: [['shift', 'move', 'tab', '', 'Shift'], ['cam', 'video', 'c', '', 'كاميرا'], ['back', 'undo-2', 'v', 'hold', 'ورايا']],
-    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['boost', 'rocket', 'shift', 'hold', 'بوست'], ['ram', 'zap', 'ctrl', 'hold', 'خبط'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس']] },
+    top: [['shift', 'move', 'tab', '', 'Shift', 'a'], ['cam', 'video', 'c', '', 'كاميرا'], ['back', 'undo-2', 'v', 'hold', 'ورايا']],
+    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد', 'b'], ['boost', 'rocket', 'shift', 'hold', 'بوست', 'lsu'], ['ram', 'zap', 'ctrl', 'hold', 'خبط', 'lb'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس']] },
   race: { n: 'لعبة تانية', ic: 'gamepad-2', mouse: true,
-    top: [['nitro', 'zap', 'shift', 'hold', 'نيترو'], ['cam', 'video', 'c', '', 'كاميرا'], ['reset', 'rotate-ccw', 'r', '', 'رجّع']],
-    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس'], ['lt', 'lightbulb', 'l', '', 'نور'], ['x1', 'circle-dot', 'e', '', 'زرار ١'], ['x2', 'circle-dot', 'f', '', 'زرار ٢']] },
+    top: [['nitro', 'zap', 'shift', 'hold', 'نيترو', 'b'], ['cam', 'video', 'c', '', 'كاميرا', 'rb'], ['reset', 'rotate-ccw', 'r', '', 'رجّع', 'y']],
+    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد', 'a'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس', 'ls'], ['lt', 'lightbulb', 'l', '', 'نور', 'dr'], ['x1', 'circle-dot', 'e', '', 'زرار ١', 'x'], ['x2', 'circle-dot', 'f', '', 'زرار ٢', 'lb']] },
 };
+// Xbox controller buttons as the PC expects them (lsu = left stick pushed up)
+const PADB = { du: 1, dd: 2, dl: 4, dr: 8, start: 16, back: 32, ls: 64, rs: 128, lb: 256, rb: 512, a: 4096, b: 8192, x: 16384, y: 32768, lsu: 65536 };
+const PADN = { a: 'A', b: 'B', x: 'X', y: 'Y', lb: 'LB', rb: 'RB', back: 'View', start: 'Menu', ls: 'L3', rs: 'R3', du: '↑', dd: '↓', dl: '←', dr: '→', lsu: 'L↑' };
+if (!S.drvPadInit) { S.drvMode = 'pad'; S.drvPadInit = true; }
 if (!DGAMES[S.drvGame]) S.drvGame = 'ets2';
 if (!S.drvMap) S.drvMap = {};
 const DKEYS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'space', 'shift', 'ctrl', 'alt', 'tab', 'enter', 'esc', 'caps', 'left', 'right', 'up', 'down', '[', ']', ',', '.', '/', ';', "'", '-', '=', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12'];
-const drvKey = b => (S.drvMap[S.drvGame] || {})[b[0]] || b[2];
-const drv = { edit: false, on: false, ang: 0, zero: 0, out: 0, pitch: 0, pzero: null, gas: 0, brake: 0, t: 0, tick: null, lastT: 0, buzzSide: 0, cam: 0, tog: {} };
+const drvPad = () => S.drvMode === 'pad' && drv.padOK;
+// what a button sends: the person's own choice, else the controller button in controller mode, else the game's key
+const drvKey = b => (S.drvMap[S.drvGame] || {})[b[0]] || (drvPad() && b[5] ? 'pad:' + b[5] : b[2]);
+const keyName = k => k.startsWith('pad:') ? PADN[k.slice(4)] : k;
+const drv = { padOK: false, padBtn: 0, edit: false, on: false, ang: 0, zero: 0, out: 0, pitch: 0, pzero: null, gas: 0, brake: 0, t: 0, tick: null, lastT: 0, buzzSide: 0, cam: 0, tog: {} };
 function drvRoll(g) { // how far the phone is turned like a wheel, in degrees, clockwise = right
   const o = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
   const k = IOS ? -1 : 1;
@@ -751,17 +762,35 @@ function drvStep() {
     gas = Math.max(gas, Math.min(1, Math.max(0, (p - 4) / span)));
     brake = Math.max(brake, Math.min(1, Math.max(0, (-p - 4) / span)));
   }
-  send({ t: 'drv', x: +drv.out.toFixed(3), y: +gas.toFixed(2), v: +brake.toFixed(2), op: S.drvMode, s: S.drvKeys, n: S.drvRange });
+  send({ t: 'drv', x: +drv.out.toFixed(3), y: +gas.toFixed(2), v: +brake.toFixed(2), op: S.drvMode, s: S.drvKeys, n: S.drvRange, b: drv.padBtn });
   $('#dWheel').style.transform = `rotate(${drv.out * 135}deg)`;
   if (!drv.edit) $('#dVal').textContent = drv.out === 0 ? 'في النص' : (drv.out > 0 ? 'يمين ' : 'شمال ') + Math.round(Math.abs(drv.out) * 100) + '%';
   $('#dGas > i').style.height = gas * 100 + '%'; $('#dBrake > i').style.height = brake * 100 + '%';
 }
 function drvCenter() { drv.zero = drv.ang; drv.pzero = drv.pitch; drv.out = 0; haptic(20); toast('الدركسيون اتظبط على النص'); }
+const DMODES = { pad: ['gamepad-2', 'دراع Xbox'], kb: ['keyboard', 'كيبورد'], mouse: ['mouse', 'ماوس'] };
+const drvModes = () => (isMac() ? [] : ['pad']).concat(['kb'], DGAMES[S.drvGame].mouse ? ['mouse'] : []);
 function drvHead() {
   $('#dGame').innerHTML = ic(DGAMES[S.drvGame].ic) + DGAMES[S.drvGame].n;
-  if (!DGAMES[S.drvGame].mouse && S.drvMode === 'mouse') { S.drvMode = 'kb'; saveS(); }
-  $('#dMode').classList.toggle('hidden', !DGAMES[S.drvGame].mouse);
-  $('#dMode').innerHTML = ic(S.drvMode === 'mouse' ? 'mouse' : 'keyboard') + (S.drvMode === 'mouse' ? 'لف بالماوس' : 'لف بالكيبورد');
+  if (!drvModes().includes(S.drvMode)) { S.drvMode = drvModes()[0]; saveS(); }
+  const m = DMODES[S.drvMode];
+  $('#dMode').innerHTML = ic(m[0]) + m[1] + (S.drvMode === 'pad' && !drv.padOK ? ' …' : '');
+}
+function drvPadMsg(m) {
+  const was = drv.padOK; drv.padOK = !!m.ok;
+  if (!drv.on) return;
+  drvHead(); if (was !== drv.padOK) drvButtons();
+  if (m.ok) { if (m.st === 'installed') { closeSheet(); toast('التعريف اتثبت — دراع Xbox شغال'); } return; }
+  if (S.drvMode !== 'pad') return;
+  if (!m.can) { S.drvMode = 'kb'; saveS(); drvHead(); toast('دراع Xbox للويندوز بس — هنكمل بالكيبورد'); return; }
+  if (m.st === 'installing') { toast('بص على شاشة الكمبيوتر ووافق على رسالة ويندوز'); return; }
+  sheet(`<h2>${m.st === 'failed' ? 'التعريف ماتثبتش' : 'محتاج تعريف دراع Xbox'}</h2>
+    <p>عشان الدركسيون والبنزين يبقوا تدريجيين زي الحقيقة، الويندوز لازم يشوف الموبايل كدراع Xbox. ده بيحتاج تعريف صغير مجاني (ViGEmBus) يتثبت مرة واحدة.</p>
+    <p>${m.st === 'failed' ? 'يا إما الرسالة اترفضت أو التثبيت ماكملش. جرّب تاني ووافق على رسالة ويندوز.' : 'لما تدوس «ثبّت»، ويندوز هيطلع رسالة تأكيد <b>على شاشة الكمبيوتر</b> — وافق عليها.'}</p>
+    <div class="acts"><button class="btn alt" id="pKb">كمّل بالكيبورد</button><button class="btn" id="pIn">ثبّت التعريف</button></div>`, el => {
+    tap($('#pIn', el), () => { send({ t: 'padinstall' }); $('#pIn', el).textContent = 'مستني موافقتك على الكمبيوتر…'; $('#pIn', el).disabled = true; });
+    tap($('#pKb', el), () => { S.drvMode = 'kb'; saveS(); drvHead(); closeSheet(); });
+  });
 }
 function drvButtons() {
   const G = DGAMES[S.drvGame];
@@ -776,15 +805,16 @@ function drvButtons() {
       el.classList.add('press');
       key = drvKey(b);
       if (key === 'cam') { const cams = ['1', '2', '3', '4', '6', '8']; key = cams[drv.cam = (drv.cam + 1) % cams.length]; toast('كاميرا ' + key); }
-      const k = key; send({ t: 'gkd', k: [k] });
-      if (b[3] !== 'hold') setTimeout(() => send({ t: 'gku', k: [k] }), 70);
+      const k = key;
+      if (k.startsWith('pad:')) { const bit = PADB[k.slice(4)] || 0; drv.padBtn |= bit; if (b[3] !== 'hold') setTimeout(() => { drv.padBtn &= ~bit; }, 110); }
+      else { send({ t: 'gkd', k: [k] }); if (b[3] !== 'hold') setTimeout(() => send({ t: 'gku', k: [k] }), 70); }
       if (b[3] === 'tog' || b[3] === 'blink') {
         drv.tog[b[0]] = !drv.tog[b[0]];
         if (b[3] === 'blink' && drv.tog[b[0]]) ['bl', 'br', 'haz'].forEach(x => { if (x !== b[0] && x !== 'haz' && b[0] !== 'haz') drv.tog[x] = false; });
         $$('#drive [data-db]').forEach(o => o.classList.toggle('on', !!drv.tog[o.dataset.db]));
       }
     };
-    const up = e => { e.preventDefault(); if (drv.edit) return; el.classList.remove('press'); if (b[3] === 'hold') send({ t: 'gku', k: [key] }); };
+    const up = e => { e.preventDefault(); if (drv.edit) return; el.classList.remove('press'); if (b[3] === 'hold') { if (key.startsWith('pad:')) drv.padBtn &= ~(PADB[key.slice(4)] || 0); else send({ t: 'gku', k: [key] }); } };
     el.addEventListener('touchstart', down, { passive: false }); el.addEventListener('touchend', up, { passive: false }); el.addEventListener('touchcancel', up, { passive: false });
     el.addEventListener('mousedown', down); el.addEventListener('mouseup', up);
   });
@@ -792,7 +822,7 @@ function drvButtons() {
 function drvPedals() {
   [['#dGas', 'gas'], ['#dBrake', 'brake']].forEach(([sel, k]) => {
     const el = $(sel); let id = null;
-    const val = y => { const r = el.getBoundingClientRect(); const rel = Math.min(1, Math.max(0, (y - r.top) / r.height)); return Math.min(1, Math.max(0.4, 1.25 - rel * 0.85)); };
+    const val = y => { const r = el.getBoundingClientRect(); const rel = Math.min(1, Math.max(0, (y - r.top) / r.height)); return drvPad() ? Math.min(1, Math.max(0.15, 1.2 - rel * 1.15)) : Math.min(1, Math.max(0.4, 1.25 - rel * 0.85)); };
     const on = v => { drv[k] = v; el.classList.toggle('on', v > 0); };
     el.addEventListener('touchstart', e => { e.preventDefault(); const t = e.changedTouches[0]; id = t.identifier; on(val(t.clientY)); haptic(10); }, { passive: false });
     el.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === id) on(val(t.clientY)); }, { passive: false });
@@ -810,12 +840,15 @@ function drvStart() {
     tap($('#dCenter'), drvCenter); tap($('#dSet'), drvSettings);
     tap($('#dGame'), drvPickGame);
     tap($('#dVal'), () => { if (drv.edit) drvEdit(false); });
-    tap($('#dMode'), () => { S.drvMode = S.drvMode === 'mouse' ? 'kb' : 'mouse'; saveS(); drvHead(); toast(S.drvMode === 'mouse' ? 'اللف بالماوس: فعّل Mouse steering في إعدادات اللعبة' : 'اللف بأزرار الكيبورد'); });
+    tap($('#dMode'), () => {
+      const l = drvModes(); S.drvMode = l[(l.indexOf(S.drvMode) + 1) % l.length]; saveS(); drv.padBtn = 0; drvHead(); drvButtons();
+      toast({ pad: 'دراع Xbox: دركسيون وبدالات تدريجية', kb: 'بأزرار الكيبورد', mouse: 'اللف بالماوس: فعّل Mouse steering في إعدادات اللعبة' }[S.drvMode]);
+    });
     tap($('#dRotate'), () => $('#dRotate').classList.add('hidden'));
   }
   if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) DeviceMotionEvent.requestPermission().catch(() => {});
   drvHead(); drvButtons();
-  drv.on = true; drv.out = 0; drv.lastT = 0; drv.pzero = null;
+  drv.on = true; drv.out = 0; drv.lastT = 0; drv.pzero = null; drv.padBtn = 0; drv.padOK = false;
   nat('setOrientation', { mode: 'landscape' }).catch(() => {
     const el = document.documentElement;
     Promise.resolve(el.requestFullscreen && el.requestFullscreen()).then(() => screen.orientation.lock('landscape')).catch(() => {});
@@ -845,10 +878,11 @@ function drvEdit(on) {
 }
 function drvRemap(b) {
   const cur = drvKey(b);
-  sheet(`<h2>مفتاح «${b[4]}»</h2><p>اختار نفس المفتاح اللي اللعبة مستخدماه للزرار ده (تلاقيه في إعدادات التحكم في اللعبة). المفتاح الأصلي: <b dir="ltr">${b[2] === 'cam' ? '1–8' : b[2]}</b></p>
+  sheet(`<h2>مفتاح «${b[4]}»</h2><p>اختار نفس المفتاح اللي اللعبة مستخدماه للزرار ده (تلاقيه في إعدادات التحكم في اللعبة). الأصلي: <b dir="ltr">${b[2] === 'cam' ? '1–8' : b[2]}</b>${b[5] ? ` · على الدراع: <b dir="ltr">${PADN[b[5]]}</b>` : ''}</p>
+    ${drvPad() ? `<p><b>أزرار دراع Xbox</b></p><div class="kgrid" dir="ltr">${Object.keys(PADN).map(k => `<button class="chip ${'pad:' + k === cur ? 'on' : ''}" data-key="pad:${k}">${PADN[k]}</button>`).join('')}</div><p><b>مفاتيح الكيبورد</b></p>` : ''}
     <div class="kgrid" dir="ltr">${DKEYS.map(k => `<button class="chip ${k === cur ? 'on' : ''}" data-key="${k}">${k}</button>`).join('')}</div>
     <div class="acts"><button class="btn alt" id="kDef">رجّع الأصلي</button></div>`, el => {
-    const set = k => { const m = S.drvMap[S.drvGame] || (S.drvMap[S.drvGame] = {}); if (k) m[b[0]] = k; else delete m[b[0]]; saveS(); closeSheet(); toast(k ? `«${b[4]}» بقى على ${k}` : 'رجع للمفتاح الأصلي'); };
+    const set = k => { const m = S.drvMap[S.drvGame] || (S.drvMap[S.drvGame] = {}); if (k) m[b[0]] = k; else delete m[b[0]]; saveS(); closeSheet(); toast(k ? `«${b[4]}» بقى على ${keyName(k)}` : 'رجع للأصلي'); };
     $$('[data-key]', el).forEach(c => tap(c, () => set(c.dataset.key)));
     tap($('#kDef', el), () => set(''));
   });

@@ -80,6 +80,9 @@ func runSelfTest() int {
 	cs := newChatStore()
 	m := cs.add(ChatMsg{From: "pc", Kind: "text", Text: "test"})
 	check("chat store", len(cs.since(m.Seq-1, 10)) == 1, "")
+	if perr := padLibCheck(); true {
+		check("game controller library", perr == nil, fmt.Sprintf("driver installed=%v err=%v", padReady(), perr))
+	}
 	s := NewServer()
 	err = s.Start()
 	check("server start", err == nil && pingLocal(s.port), fmt.Sprintf("port %d err=%v", s.port, err))

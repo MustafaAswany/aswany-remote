@@ -7,20 +7,27 @@ import (
 )
 
 // Driving mode: the phone is held like a steering wheel. It sends the wheel angle
-// (-1..1) and the pedals (0..1) many times a second; this loop turns them into
-// game input. Keyboard games get the keys pulsed (a key held 70% of the time steers
-// about 70%), games with mouse steering (Euro Truck / American Truck) get the mouse
-// moved to the wheel position, which is smooth like a real wheel.
+// (-1..1) and the pedals (0..1) many times a second; this loop turns them into game input:
+//
+//	pad   - a virtual Xbox controller: truly analog wheel and pedals (Windows, needs the ViGEm driver)
+//	mouse - the mouse is moved to the wheel position (games with mouse steering, e.g. Euro Truck)
+//	kb    - keys are pulsed: a key held 70% of the time steers about 70%
 type drive struct {
 	mu         sync.Mutex
+	c          *client
 	steer, gas float64
 	brake      float64
 	mode, keys string
 	rng        float64
+	btn        int
 	last       time.Time
+	off        bool
 	running    bool
 	down       map[string]bool
 	mouseAt    float64
+	padOn      bool
+	padTry     time.Time
+	padTold    int // 0 nothing said yet, 1 said "ready", 2 said "missing"
 }
 
 func driveKeys(set string) (left, right, gas, brake string) {
@@ -32,25 +39,28 @@ func driveKeys(set string) (left, right, gas, brake string) {
 
 func (c *client) driveUpdate(m *msg) {
 	if c.drv == nil {
-		c.drv = &drive{down: map[string]bool{}}
+		c.drv = &drive{down: map[string]bool{}, c: c}
 	}
 	d := c.drv
 	d.mu.Lock()
 	if m.Op == "off" {
-		d.last = time.Time{}
+		d.off = true
 		d.mu.Unlock()
 		return
 	}
 	clamp := func(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
 	d.steer, d.gas, d.brake = clamp(m.X, -1, 1), clamp(m.Y, 0, 1), clamp(m.V, 0, 1)
-	if m.Op == "mouse" {
-		d.mode = "mouse"
-	} else {
+	switch m.Op {
+	case "mouse", "pad":
+		d.mode = m.Op
+	default:
 		d.mode = "kb"
 	}
 	d.keys = m.S
+	d.btn = m.B
 	d.rng = clamp(float64(m.N), 50, 3000)
 	d.last = time.Now()
+	d.off = false
 	start := !d.running
 	d.running = true
 	d.mu.Unlock()
@@ -71,8 +81,8 @@ func (d *drive) set(k string, on bool) {
 	beGameKey(k, on)
 }
 
-// stop lets go of everything and centres the mouse wheel again.
-func (d *drive) stop() {
+// neutral lets go of every key, centres the mouse wheel and the controller.
+func (d *drive) neutral() {
 	for k := range d.down {
 		beGameKey(k, false)
 	}
@@ -81,7 +91,21 @@ func (d *drive) stop() {
 		beMove(int(-math.Round(d.mouseAt)), 0)
 		d.mouseAt = 0
 	}
-	d.running = false
+	if d.padOn {
+		padUpdate(0, 0, 0, 0, 0)
+	}
+}
+
+func (d *drive) tell(ok bool) {
+	want := 2
+	if ok {
+		want = 1
+	}
+	if d.padTold == want {
+		return
+	}
+	d.padTold = want
+	go d.c.send(map[string]any{"t": "pad", "ok": ok, "can": padSupported})
 }
 
 func (d *drive) loop() {
@@ -91,31 +115,67 @@ func (d *drive) loop() {
 	t0 := time.Now()
 	for range t.C {
 		d.mu.Lock()
-		// No word from the phone for a moment (pocketed, locked, Wi-Fi drop): let go of everything.
-		if time.Since(d.last) > 600*time.Millisecond {
-			d.stop()
+		idle := time.Since(d.last)
+		// The phone left the driving screen, or has been silent for a minute: unplug and stop.
+		if d.off || idle > time.Minute {
+			d.neutral()
+			if d.padOn {
+				padUnplug()
+				d.padOn = false
+			}
+			d.padTold = 0
+			d.running = false
 			d.mu.Unlock()
 			return
+		}
+		// No word for a moment (pocketed, locked, Wi-Fi hiccup): let go of everything,
+		// but keep the controller plugged in so the game does not see it vanish.
+		if idle > 600*time.Millisecond {
+			d.neutral()
+			d.mu.Unlock()
+			continue
+		}
+		if d.mode == "pad" && !d.padOn && time.Since(d.padTry) > 3*time.Second {
+			d.padTry = time.Now()
+			d.padOn = padPlug()
+			d.tell(d.padOn)
+		}
+		if d.mode != "pad" && d.padOn {
+			padUpdate(0, 0, 0, 0, 0)
+			padUnplug()
+			d.padOn = false
+			d.padTold = 0
 		}
 		phase := float64(time.Since(t0)%period) / float64(period)
 		pulse := func(v float64) bool { return v >= 0.97 || (v > 0.03 && phase < v) }
 		l, r, g, b := driveKeys(d.keys)
-		// keys from another key set (changed mid-drive) must not stay down
-		for k := range d.down {
+		for k := range d.down { // keys from another key set (changed mid-drive) must not stay down
 			if k != l && k != r && k != g && k != b {
 				d.set(k, false)
 			}
 		}
-		if d.mode == "mouse" {
+		switch {
+		case d.mode == "pad" && d.padOn:
 			d.set(l, false)
 			d.set(r, false)
-			target := d.steer * d.rng
-			dx := math.Round(target - d.mouseAt)
+			d.set(g, false)
+			d.set(b, false)
+			var ly int16
+			if d.btn&0x10000 != 0 {
+				ly = 32767
+			}
+			padUpdate(uint16(d.btn&0xFFFF), uint8(math.Round(d.brake*255)), uint8(math.Round(d.gas*255)), int16(math.Round(d.steer*32767)), ly)
+			d.mu.Unlock()
+			continue
+		case d.mode == "mouse":
+			d.set(l, false)
+			d.set(r, false)
+			dx := math.Round(d.steer*d.rng - d.mouseAt)
 			if dx != 0 {
 				beMove(int(dx), 0)
 				d.mouseAt += dx
 			}
-		} else {
+		default: // keyboard, also while the controller driver is missing
 			if d.mouseAt != 0 {
 				beMove(int(-math.Round(d.mouseAt)), 0)
 				d.mouseAt = 0
@@ -134,6 +194,39 @@ func (c *client) driveStop() {
 		return
 	}
 	c.drv.mu.Lock()
-	c.drv.last = time.Time{}
+	c.drv.off = true
 	c.drv.mu.Unlock()
+}
+
+// padSetup installs the controller driver when the phone asks, then reports back.
+func (c *client) padSetup() {
+	if !padSupported {
+		c.send(map[string]any{"t": "pad", "ok": false, "can": false})
+		return
+	}
+	if padReady() {
+		c.send(map[string]any{"t": "pad", "ok": true, "can": true})
+		return
+	}
+	if err := padInstall(); err != nil {
+		c.send(map[string]any{"t": "pad", "ok": false, "can": true, "st": "failed"})
+		return
+	}
+	c.send(map[string]any{"t": "pad", "ok": false, "can": true, "st": "installing"})
+	go func() {
+		for i := 0; i < 90; i++ { // the person has to accept the Windows prompt first
+			time.Sleep(2 * time.Second)
+			if padReady() {
+				if c.drv != nil {
+					c.drv.mu.Lock()
+					c.drv.padTry = time.Time{}
+					c.drv.padTold = 0
+					c.drv.mu.Unlock()
+				}
+				c.send(map[string]any{"t": "pad", "ok": true, "can": true, "st": "installed"})
+				return
+			}
+		}
+		c.send(map[string]any{"t": "pad", "ok": false, "can": true, "st": "failed"})
+	}()
 }

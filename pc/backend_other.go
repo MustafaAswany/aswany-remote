@@ -192,3 +192,40 @@ func startMedia(on func(MediaState)) (func(string, float64), func(), error) {
 func beReveal(p string) { rec("reveal %s", p) }
 
 func beGameKey(name string, down bool) bool { return beKey(name, down) }
+
+// test stand-in for the virtual game controller
+const padSupported = true
+
+var (
+	stubPadOK      = os.Getenv("ASWANY_NOPAD") == ""
+	stubPadPlugged bool
+	stubPadLast    string
+)
+
+func padReady() bool { return stubPadOK }
+func padPlug() bool {
+	if stubPadOK && !stubPadPlugged {
+		stubPadPlugged = true
+		rec("pad plug")
+	}
+	return stubPadOK
+}
+func padUpdate(buttons uint16, lt, rt uint8, lx, ly int16) {
+	s := fmt.Sprintf("pad b=%d lt=%d rt=%d lx=%d ly=%d", buttons, lt, rt, lx, ly)
+	if s != stubPadLast {
+		stubPadLast = s
+		rec("%s", s)
+	}
+}
+func padUnplug() {
+	if stubPadPlugged {
+		stubPadPlugged = false
+		rec("pad unplug")
+	}
+}
+func padInstall() error {
+	rec("pad install")
+	go func() { time.Sleep(1500 * time.Millisecond); stubPadOK = true }()
+	return nil
+}
+func padLibCheck() error { return nil }

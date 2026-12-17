@@ -778,6 +778,8 @@ func (s *Server) handle(c *client, m *msg) {
 		}
 	case "drv":
 		c.driveUpdate(m)
+	case "padinstall":
+		c.padSetup()
 	case "gkd": // game buttons (horn, lights...): sent the way games read the keyboard
 		if len(m.K) == 1 && beGameKey(m.K[0], true) {
 			c.gheld[m.K[0]] = true
