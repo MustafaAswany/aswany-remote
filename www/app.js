@@ -48,8 +48,9 @@ function toast(t, act) {
 // Back button support: every overlay pushes a history entry; Android's back button pops it.
 const layers = [];
 function pushLayer(close) { layers.push(close); history.pushState({ l: layers.length }, ''); }
-window.addEventListener('popstate', () => { const f = layers.pop(); if (f) f(true); });
-function popLayer(fn) { const i = layers.lastIndexOf(fn); if (i >= 0) { layers.splice(i, 1); history.back(); } }
+let skipPop = 0; // history.back() we called ourselves must not close the layer underneath
+window.addEventListener('popstate', () => { if (skipPop > 0) { skipPop--; return; } const f = layers.pop(); if (f) f(true); });
+function popLayer(fn) { const i = layers.lastIndexOf(fn); if (i >= 0) { layers.splice(i, 1); skipPop++; history.back(); } }
 function sheet(html, onOpen) {
   const open = !$('#sheetBg').classList.contains('hidden');
   $('#sheet').innerHTML = html; $('#sheetBg').classList.remove('hidden');
@@ -694,15 +695,29 @@ window.addEventListener('devicemotion', e => {
    a quick flick winds like a real wheel. Pedals are on the screen (higher on the pedal = more),
    or tilting the top of the phone away / toward you. The PC turns all of this into keys or mouse. */
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+// Each game: its default PC keyboard keys. Button = [id, icon, key, kind, label]; kind: '' tap, hold, tog, blink.
 const DGAMES = {
-  truck: { n: 'Euro Truck', keys: 'wasd',
-    top: [['bl', 'arrow-big-left', '[', 'blink', 'إشارة شمال'], ['haz', 'triangle-alert', 'f', 'blink', 'انتظار'], ['br', 'arrow-big-right', ']', 'blink', 'إشارة يمين']],
-    bot: [['gd', 'chevrons-down', 'ctrl', '', 'غيار −'], ['park', 'circle-parking', 'space', 'tog', 'فرامل يد'], ['lt', 'lightbulb', 'l', 'tog', 'نور'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس'], ['eng', 'key-round', 'e', '', 'موتور'], ['cru', 'gauge', 'c', 'tog', 'مثبت سرعة'], ['cam', 'video', 'cam', '', 'كاميرا'], ['gu', 'chevrons-up', 'shift', '', 'غيار +']] },
-  race: { n: 'سباق', keys: 'wasd',
-    top: [['nitro', 'zap', 'shift', 'hold', 'نيترو'], ['cam', 'video', 'c', '', 'كاميرا'], ['reset', 'rotate-ccw', 'r', '', 'رجّع العربية']],
-    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس'], ['lt', 'lightbulb', 'l', 'tog', 'نور']] },
+  ets2: { n: 'Euro Truck 2', ic: 'truck', mouse: true,
+    top: [['gd', 'chevrons-down', 'ctrl', '', 'غيار −'], ['bl', 'arrow-big-left', '[', 'blink', 'شمال'], ['haz', 'triangle-alert', 'f', 'blink', 'انتظار'], ['br', 'arrow-big-right', ']', 'blink', 'يمين'], ['gu', 'chevrons-up', 'shift', '', 'غيار +']],
+    bot: [['park', 'circle-parking', 'space', 'tog', 'فرامل يد'], ['lt', 'lightbulb', 'l', '', 'نور'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس'], ['eng', 'key-round', 'e', '', 'موتور'], ['trl', 'link', 't', '', 'مقطورة'], ['cru', 'gauge', 'c', 'tog', 'مثبت'], ['cam', 'video', 'cam', '', 'كاميرا']] },
+  gta: { n: 'GTA V', ic: 'car-front',
+    top: [['rad', 'radio', '.', '', 'راديو'], ['cine', 'clapperboard', 'r', '', 'سينما'], ['cam', 'video', 'v', '', 'كاميرا'], ['back', 'undo-2', 'c', 'hold', 'ورايا']],
+    bot: [['exit', 'log-out', 'f', '', 'انزل'], ['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['lt', 'lightbulb', 'h', '', 'نور'], ['horn', 'megaphone', 'e', 'hold', 'كلاكس'], ['duck', 'chevron-down', 'x', 'hold', 'وطّي'], ['wpn', 'crosshair', 'tab', '', 'سلاح']] },
+  sd: { n: 'Sleeping Dogs', ic: 'car-front',
+    top: [['radp', 'chevron-left', 'left', '', 'راديو'], ['radn', 'chevron-right', 'right', '', 'راديو'], ['back', 'undo-2', 'v', 'hold', 'ورايا']],
+    bot: [['exit', 'log-out', 'e', '', 'انزل'], ['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['ram', 'zap', 'shift', 'hold', 'خبط'], ['hij', 'rocket', 'q', 'hold', 'نطّ'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس']] },
+  dsf: { n: 'Driver SF', ic: 'car-front',
+    top: [['shift', 'move', 'tab', '', 'Shift'], ['cam', 'video', 'c', '', 'كاميرا'], ['back', 'undo-2', 'v', 'hold', 'ورايا']],
+    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['boost', 'rocket', 'shift', 'hold', 'بوست'], ['ram', 'zap', 'ctrl', 'hold', 'خبط'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس']] },
+  race: { n: 'لعبة تانية', ic: 'gamepad-2', mouse: true,
+    top: [['nitro', 'zap', 'shift', 'hold', 'نيترو'], ['cam', 'video', 'c', '', 'كاميرا'], ['reset', 'rotate-ccw', 'r', '', 'رجّع']],
+    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس'], ['lt', 'lightbulb', 'l', '', 'نور'], ['x1', 'circle-dot', 'e', '', 'زرار ١'], ['x2', 'circle-dot', 'f', '', 'زرار ٢']] },
 };
-const drv = { on: false, ang: 0, zero: 0, out: 0, pitch: 0, pzero: null, gas: 0, brake: 0, t: 0, tick: null, lastT: 0, buzzSide: 0, cam: 0, tog: {} };
+if (!DGAMES[S.drvGame]) S.drvGame = 'ets2';
+if (!S.drvMap) S.drvMap = {};
+const DKEYS = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 'space', 'shift', 'ctrl', 'alt', 'tab', 'enter', 'esc', 'caps', 'left', 'right', 'up', 'down', '[', ']', ',', '.', '/', ';', "'", '-', '=', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'f9', 'f10', 'f11', 'f12'];
+const drvKey = b => (S.drvMap[S.drvGame] || {})[b[0]] || b[2];
+const drv = { edit: false, on: false, ang: 0, zero: 0, out: 0, pitch: 0, pzero: null, gas: 0, brake: 0, t: 0, tick: null, lastT: 0, buzzSide: 0, cam: 0, tog: {} };
 function drvRoll(g) { // how far the phone is turned like a wheel, in degrees, clockwise = right
   const o = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
   const k = IOS ? -1 : 1;
@@ -738,24 +753,28 @@ function drvStep() {
   }
   send({ t: 'drv', x: +drv.out.toFixed(3), y: +gas.toFixed(2), v: +brake.toFixed(2), op: S.drvMode, s: S.drvKeys, n: S.drvRange });
   $('#dWheel').style.transform = `rotate(${drv.out * 135}deg)`;
-  $('#dVal').textContent = drv.out === 0 ? 'في النص' : (drv.out > 0 ? 'يمين ' : 'شمال ') + Math.round(Math.abs(drv.out) * 100) + '%';
+  if (!drv.edit) $('#dVal').textContent = drv.out === 0 ? 'في النص' : (drv.out > 0 ? 'يمين ' : 'شمال ') + Math.round(Math.abs(drv.out) * 100) + '%';
   $('#dGas > i').style.height = gas * 100 + '%'; $('#dBrake > i').style.height = brake * 100 + '%';
 }
 function drvCenter() { drv.zero = drv.ang; drv.pzero = drv.pitch; drv.out = 0; haptic(20); toast('الدركسيون اتظبط على النص'); }
 function drvHead() {
-  $('#dGame').innerHTML = ic(S.drvGame === 'truck' ? 'truck' : 'car-front') + DGAMES[S.drvGame].n;
+  $('#dGame').innerHTML = ic(DGAMES[S.drvGame].ic) + DGAMES[S.drvGame].n;
+  if (!DGAMES[S.drvGame].mouse && S.drvMode === 'mouse') { S.drvMode = 'kb'; saveS(); }
+  $('#dMode').classList.toggle('hidden', !DGAMES[S.drvGame].mouse);
   $('#dMode').innerHTML = ic(S.drvMode === 'mouse' ? 'mouse' : 'keyboard') + (S.drvMode === 'mouse' ? 'لف بالماوس' : 'لف بالكيبورد');
 }
 function drvButtons() {
   const G = DGAMES[S.drvGame];
-  const html = list => list.map(b => `<button class="dbtn ${b[3]}${drv.tog[b[0]] ? ' on' : ''}" data-db="${b[0]}" aria-label="${b[4]}">${ic(b[1])}</button>`).join('');
+  const html = list => list.map(b => `<button class="dbtn ${b[3]}${drv.tog[b[0]] ? ' on' : ''}" data-db="${b[0]}">${ic(b[1])}<span>${b[4]}</span></button>`).join('');
   $('#dTop').innerHTML = html(G.top); $('#dBot').innerHTML = html(G.bot);
   $$('#drive [data-db]').forEach(el => {
     const b = [...G.top, ...G.bot].find(x => x[0] === el.dataset.db);
-    let key = b[2];
+    let key = drvKey(b);
     const down = e => {
-      e.preventDefault(); haptic(12); el.classList.add('press');
-      key = b[2];
+      e.preventDefault(); haptic(12);
+      if (drv.edit) { drvRemap(b); return; }
+      el.classList.add('press');
+      key = drvKey(b);
       if (key === 'cam') { const cams = ['1', '2', '3', '4', '6', '8']; key = cams[drv.cam = (drv.cam + 1) % cams.length]; toast('كاميرا ' + key); }
       const k = key; send({ t: 'gkd', k: [k] });
       if (b[3] !== 'hold') setTimeout(() => send({ t: 'gku', k: [k] }), 70);
@@ -765,7 +784,7 @@ function drvButtons() {
         $$('#drive [data-db]').forEach(o => o.classList.toggle('on', !!drv.tog[o.dataset.db]));
       }
     };
-    const up = e => { e.preventDefault(); el.classList.remove('press'); if (b[3] === 'hold') send({ t: 'gku', k: [key] }); };
+    const up = e => { e.preventDefault(); if (drv.edit) return; el.classList.remove('press'); if (b[3] === 'hold') send({ t: 'gku', k: [key] }); };
     el.addEventListener('touchstart', down, { passive: false }); el.addEventListener('touchend', up, { passive: false }); el.addEventListener('touchcancel', up, { passive: false });
     el.addEventListener('mousedown', down); el.addEventListener('mouseup', up);
   });
@@ -789,7 +808,8 @@ function drvStart() {
     $('#dCenter').innerHTML = ic('crosshair'); $('#dSet').innerHTML = ic('settings');
     $('#dRotate .rot').innerHTML = ic('smartphone');
     tap($('#dCenter'), drvCenter); tap($('#dSet'), drvSettings);
-    tap($('#dGame'), () => { S.drvGame = S.drvGame === 'truck' ? 'race' : 'truck'; saveS(); drv.tog = {}; drvHead(); drvButtons(); });
+    tap($('#dGame'), drvPickGame);
+    tap($('#dVal'), () => { if (drv.edit) drvEdit(false); });
     tap($('#dMode'), () => { S.drvMode = S.drvMode === 'mouse' ? 'kb' : 'mouse'; saveS(); drvHead(); toast(S.drvMode === 'mouse' ? 'اللف بالماوس: فعّل Mouse steering في إعدادات اللعبة' : 'اللف بأزرار الكيبورد'); });
     tap($('#dRotate'), () => $('#dRotate').classList.add('hidden'));
   }
@@ -806,12 +826,33 @@ function drvStart() {
 }
 function drvStop() {
   if (!drv.on) return;
+  drvEdit(false);
   drv.on = false; clearInterval(drv.tick); drv.gas = drv.brake = 0;
   send({ t: 'drv', op: 'off' });
   nat('setOrientation', { mode: 'free' }).catch(() => { try { screen.orientation.unlock(); if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {} });
   nativeState();
 }
 addEventListener('resize', () => { if (drv.on && innerWidth > innerHeight) $('#dRotate').classList.add('hidden'); });
+function drvPickGame() {
+  sheet(`<h2>بتلعب إيه؟</h2><p>كل لعبة ليها أزرارها. الأزرار متظبطة على مفاتيح الكيبورد الأصلية بتاعة اللعبة.</p>
+    <div class="glist">${Object.entries(DGAMES).map(([k, g]) => `<button class="gitem ${S.drvGame === k ? 'on' : ''}" data-g="${k}">${ic(g.ic)}<b>${g.n}</b></button>`).join('')}</div>`, el => {
+    $$('[data-g]', el).forEach(b => tap(b, () => { S.drvGame = b.dataset.g; saveS(); drv.tog = {}; drvHead(); drvButtons(); closeSheet(); }));
+  });
+}
+function drvEdit(on) {
+  drv.edit = on; $('#drive').classList.toggle('edit', on);
+  if (on) $('#dVal').textContent = 'دوس على الزرار اللي عايز تغيّر مفتاحه · دوس هنا لما تخلص';
+}
+function drvRemap(b) {
+  const cur = drvKey(b);
+  sheet(`<h2>مفتاح «${b[4]}»</h2><p>اختار نفس المفتاح اللي اللعبة مستخدماه للزرار ده (تلاقيه في إعدادات التحكم في اللعبة). المفتاح الأصلي: <b dir="ltr">${b[2] === 'cam' ? '1–8' : b[2]}</b></p>
+    <div class="kgrid" dir="ltr">${DKEYS.map(k => `<button class="chip ${k === cur ? 'on' : ''}" data-key="${k}">${k}</button>`).join('')}</div>
+    <div class="acts"><button class="btn alt" id="kDef">رجّع الأصلي</button></div>`, el => {
+    const set = k => { const m = S.drvMap[S.drvGame] || (S.drvMap[S.drvGame] = {}); if (k) m[b[0]] = k; else delete m[b[0]]; saveS(); closeSheet(); toast(k ? `«${b[4]}» بقى على ${k}` : 'رجع للمفتاح الأصلي'); };
+    $$('[data-key]', el).forEach(c => tap(c, () => set(c.dataset.key)));
+    tap($('#kDef', el), () => set(''));
+  });
+}
 function drvSettings() {
   const sl = (id, t, min, max, step, val, note) => `<div class="dsl"><label><span>${t}</span><b id="${id}V"></b></label><input class="drange" type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><small>${note}</small></div>`;
   const ch = (k, opts) => `<div class="chips" style="flex-wrap:wrap;margin:6px 0 2px">${opts.map(o => `<button class="chip ${S[k] === o[0] ? 'on' : ''}" data-k="${k}" data-v="${o[0]}">${o[1]}</button>`).join('')}</div>`;
@@ -823,7 +864,8 @@ function drvSettings() {
     <p style="margin-top:8px"><b>البنزين والفرامل</b></p>${ch('drvPedal', [['touch', 'بالضغط على الشاشة'], ['tilt', 'بالميل لقدام وورا']])}
     <p style="margin-top:8px"><b>أزرار اللعبة</b></p>${ch('drvKeys', [['wasd', 'W A S D'], ['arrows', 'الأسهم']])}
     <label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" id="sInv" ${S.drvInvert ? 'checked' : ''}> <span>اعكس اتجاه اللف</span></label>
-    <div class="acts"><button class="btn" id="sOk">تمام</button></div>`, el => {
+    <div class="acts"><button class="btn alt" id="sKeys">غيّر مفاتيح الأزرار</button><button class="btn" id="sOk">تمام</button></div>`, el => {
+    tap($('#sKeys', el), () => { closeSheet(); drvEdit(true); });
     const upd = () => {
       S.drvAngle = 100 - +$('#sAng', el).value; S.drvRate = +$('#sRate', el).value; S.drvDead = +$('#sDead', el).value;
       if ($('#sRng', el)) S.drvRange = +$('#sRng', el).value;

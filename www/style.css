@@ -400,9 +400,9 @@ input[type=range]{padding:0;height:28px;accent-color:var(--acc);background:none;
 .pedal .pl{position:absolute;inset:14px 16px 56px;border-radius:14px;background:repeating-linear-gradient(0deg,#ffffff10 0 6px,transparent 6px 16px);pointer-events:none}
 .pedal b{position:relative;font-size:15px}
 .pedal.on{border-color:var(--acc)}
-.dmid{display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-width:0;gap:6px}
-.wheelw{flex:1;min-height:0;display:grid;place-items:center;position:relative;width:100%}
-#dWheel{height:100%;max-height:min(46vh,240px);aspect-ratio:1;will-change:transform}
+.dmid{display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-width:0;min-height:0;gap:6px;overflow:hidden}
+.wheelw{flex:1;min-height:0;overflow:hidden;padding-bottom:18px;display:grid;place-items:center;position:relative;width:100%}
+#dWheel{height:100%;max-height:min(46vh,240px);max-width:100%;aspect-ratio:1;will-change:transform}
 #dWheel svg{width:100%;height:100%}
 #dWheel .rim{fill:none;stroke:#2b2626;stroke-width:22}
 #dWheel .rim2{fill:none;stroke:#3a3332;stroke-width:3;stroke-dasharray:2 7}
@@ -410,8 +410,8 @@ input[type=range]{padding:0;height:28px;accent-color:var(--acc);background:none;
 #dWheel .hub{fill:#1d1a1a;stroke:#3a3332;stroke-width:3}
 #dWheel .mark{fill:var(--acc)}
 .dval{position:absolute;bottom:0;font:600 13px/1 var(--font, inherit);color:var(--mut);direction:rtl}
-.dbtns{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
-.dbtn{min-width:46px;height:44px;padding:0 10px;border-radius:14px;background:var(--s1);border:1px solid var(--line);color:var(--tx);display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;touch-action:none}
+.dbtns{display:flex;gap:5px;flex-wrap:wrap;justify-content:center;flex:none}
+.dbtn{min-width:46px;height:48px;padding:0 6px;flex-direction:column;gap:2px!important;font-size:10px!important;line-height:1;color:var(--mut)!important;border-radius:14px;background:var(--s1);border:1px solid var(--line);color:var(--tx);display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;touch-action:none}
 .dbtn svg{width:20px;height:20px}
 .dbtn.on{background:color-mix(in srgb,var(--acc) 25%,var(--s1));border-color:var(--acc)}
 .dbtn.blink.on{animation:blink 1s steps(2) infinite}
@@ -425,3 +425,14 @@ input[type=range]{padding:0;height:28px;accent-color:var(--acc);background:none;
 .dsl{display:flex;flex-direction:column;gap:4px;margin:10px 0}
 .dsl label{display:flex;justify-content:space-between;font-size:14px}
 .dsl small{color:var(--mut)}
+
+.dbtn svg{color:var(--tx)}
+.dbtn.press{transform:scale(.94);border-color:var(--acc)}
+#drive.edit .dbtn{border-style:dashed;border-color:var(--acc)}
+#drive.edit .dval{color:var(--acc);pointer-events:auto;background:var(--s2);padding:8px 12px;border-radius:12px;z-index:3}
+.glist{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}
+.gitem{display:flex;align-items:center;gap:10px;padding:14px;border-radius:16px;background:var(--s2);border:1px solid var(--line);color:var(--tx);text-align:start}
+.gitem.on{border-color:var(--acc);background:color-mix(in srgb,var(--acc) 18%,var(--s2))}
+.gitem svg{width:22px;height:22px;color:var(--acc)}
+.kgrid{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0;max-height:42vh;overflow-y:auto}
+.kgrid .chip{min-width:40px;justify-content:center}
