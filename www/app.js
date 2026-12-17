@@ -16,7 +16,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 /* ---------- storage & settings ---------- */
 const load = (k, d) => { try { const v = localStorage.getItem('ar.' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
 const save = (k, v) => { try { localStorage.setItem('ar.' + k, JSON.stringify(v)); } catch (e) {} };
-const S = Object.assign({ speed: 1.6, scroll: 1, natural: true, accel: true, haptic: true, buttons: true, volkeys: true, awake: true, deckAuto: true, deck: 'general', jog: {}, shotQ: 1, clipSync: true, callPause: false, callResume: false, lefty: false, airFlip: false, air: false, theme: 'red' }, load('set', {}));
+const S = Object.assign({ speed: 1.6, scroll: 1, natural: true, accel: true, haptic: true, buttons: true, volkeys: true, awake: true, deckAuto: true, deck: 'general', jog: {}, shotQ: 1, clipSync: true, callPause: false, callResume: false, lefty: false, airFlip: false, air: false, theme: 'red', drvGame: 'truck', drvMode: 'kb', drvKeys: 'wasd', drvAngle: 40, drvDead: 2, drvRate: 6, drvRange: 600, drvPedal: 'touch', drvInvert: false }, load('set', {}));
 S.air = false; // never start in air mode
 const saveS = () => save('set', S);
 let pcs = load('pcs', {});       // id -> {name, ip, port, token, macs}
@@ -404,7 +404,7 @@ function webConnect() {
 }
 
 /* ---------- main frame ---------- */
-$('#goScreen').innerHTML = ic('monitor'); $('#goChat').insertAdjacentHTML('afterbegin', ic('messages-square')); $('#goSettings').innerHTML = ic('settings');
+$('#goDrive').innerHTML = ic('gamepad-2'); $('#goScreen').innerHTML = ic('monitor'); $('#goChat').insertAdjacentHTML('afterbegin', ic('messages-square')); $('#goSettings').innerHTML = ic('settings');
 $$('.page .back').forEach(b => { b.innerHTML = ic('arrow-right'); tap(b, () => history.back()); });
 let curPanel = '', curPage = '';
 function showMain() {
@@ -468,7 +468,7 @@ function drawPanel() {
   });
   tap($('#grab'), () => $('#panel').classList.toggle('full'));
 })();
-function pageClosed(id) { return () => { $('#pg-' + id).classList.add('hidden'); if (curPage === id) curPage = ''; if (id === 'screen') screenActive(false); }; }
+function pageClosed(id) { return () => { $('#pg-' + id).classList.add('hidden'); if (curPage === id) curPage = ''; if (id === 'screen') screenActive(false); if (id === 'drive') drvStop(); }; }
 const pageCloser = {};
 function openPage(id) {
   if (curPage === id) return;
@@ -478,11 +478,13 @@ function openPage(id) {
   if (id === 'screen') screenActive(true);
   if (id === 'chat') openChat();
   if (id === 'settings') renderSettings();
+  if (id === 'drive') drvStart();
 }
 function closeAll() {
   while (layers.length) { const f = layers.pop(); f(true); }
   closeSheet();
 }
+tap($('#goDrive'), () => openPage('drive'));
 tap($('#goScreen'), () => openPage('screen'));
 tap($('#goChat'), () => openPage('chat'));
 tap($('#goSettings'), () => openPage('settings'));
@@ -685,6 +687,158 @@ window.addEventListener('devicemotion', e => {
   const k = 15 * S.speed * (S.airFlip ? -1 : 1);
   mx += -gain(air.yaw) * dt * k; my += -gain(air.pitch) * dt * k; queue();
 });
+
+/* ---------- driving ----------
+   The phone is held sideways like a steering wheel. Its roll (turning it in the plane of the
+   screen) comes from gravity, so it never drifts. The wheel can be limited to a turning speed so
+   a quick flick winds like a real wheel. Pedals are on the screen (higher on the pedal = more),
+   or tilting the top of the phone away / toward you. The PC turns all of this into keys or mouse. */
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const DGAMES = {
+  truck: { n: 'Euro Truck', keys: 'wasd',
+    top: [['bl', 'arrow-big-left', '[', 'blink', 'إشارة شمال'], ['haz', 'triangle-alert', 'f', 'blink', 'انتظار'], ['br', 'arrow-big-right', ']', 'blink', 'إشارة يمين']],
+    bot: [['gd', 'chevrons-down', 'ctrl', '', 'غيار −'], ['park', 'circle-parking', 'space', 'tog', 'فرامل يد'], ['lt', 'lightbulb', 'l', 'tog', 'نور'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس'], ['eng', 'key-round', 'e', '', 'موتور'], ['cru', 'gauge', 'c', 'tog', 'مثبت سرعة'], ['cam', 'video', 'cam', '', 'كاميرا'], ['gu', 'chevrons-up', 'shift', '', 'غيار +']] },
+  race: { n: 'سباق', keys: 'wasd',
+    top: [['nitro', 'zap', 'shift', 'hold', 'نيترو'], ['cam', 'video', 'c', '', 'كاميرا'], ['reset', 'rotate-ccw', 'r', '', 'رجّع العربية']],
+    bot: [['hb', 'circle-parking', 'space', 'hold', 'فرامل يد'], ['horn', 'megaphone', 'h', 'hold', 'كلاكس'], ['lt', 'lightbulb', 'l', 'tog', 'نور']] },
+};
+const drv = { on: false, ang: 0, zero: 0, out: 0, pitch: 0, pzero: null, gas: 0, brake: 0, t: 0, tick: null, lastT: 0, buzzSide: 0, cam: 0, tog: {} };
+function drvRoll(g) { // how far the phone is turned like a wheel, in degrees, clockwise = right
+  const o = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+  const k = IOS ? -1 : 1;
+  const a = Math.atan2(-g.x * k, g.y * k) * 180 / Math.PI + o;
+  return ((a + 540) % 360) - 180;
+}
+window.addEventListener('devicemotion', e => {
+  if (!drv.on) return;
+  const g = e.accelerationIncludingGravity; if (!g || g.x == null) return;
+  const gn = Math.hypot(g.x, g.y, g.z) || 1;
+  const a = drvRoll(g);
+  drv.ang = drv.ang + 0.5 * (((a - drv.ang + 540) % 360) - 180); // light smoothing of sensor noise
+  drv.pitch = Math.asin(Math.max(-1, Math.min(1, (IOS ? -g.z : g.z) / gn))) * 180 / Math.PI;
+  if (drv.pzero === null) drv.pzero = drv.pitch;
+});
+function drvStep() {
+  const now = performance.now(), dt = Math.min((now - (drv.lastT || now)) / 1000, 0.1); drv.lastT = now;
+  let a = ((drv.ang - drv.zero + 540) % 360) - 180; if (S.drvInvert) a = -a;
+  const dead = S.drvDead, full = Math.max(S.drvAngle, dead + 5);
+  let target = Math.abs(a) <= dead ? 0 : Math.sign(a) * Math.min(1, (Math.abs(a) - dead) / (full - dead));
+  // turning speed: how fast the wheel may follow the phone (10 = instantly)
+  const rate = S.drvRate >= 10 ? 99 : 0.6 + S.drvRate * 0.55; // full turns per second
+  const d = target - drv.out, max = rate * dt;
+  drv.out += Math.abs(d) <= max ? d : Math.sign(d) * max;
+  // feel: a tick when passing the middle and when hitting full lock
+  const side = Math.abs(drv.out) > 0.98 ? Math.sign(drv.out) * 2 : drv.out > 0.04 ? 1 : drv.out < -0.04 ? -1 : 0;
+  if (side !== drv.buzzSide) { if (Math.abs(side) === 2 || side === 0) haptic(side === 0 ? 8 : 18); drv.buzzSide = side; }
+  let gas = drv.gas, brake = drv.brake;
+  if (S.drvPedal === 'tilt' && drv.pzero !== null) {
+    const p = drv.pitch - drv.pzero, span = 22;
+    gas = Math.max(gas, Math.min(1, Math.max(0, (p - 4) / span)));
+    brake = Math.max(brake, Math.min(1, Math.max(0, (-p - 4) / span)));
+  }
+  send({ t: 'drv', x: +drv.out.toFixed(3), y: +gas.toFixed(2), v: +brake.toFixed(2), op: S.drvMode, s: S.drvKeys, n: S.drvRange });
+  $('#dWheel').style.transform = `rotate(${drv.out * 135}deg)`;
+  $('#dVal').textContent = drv.out === 0 ? 'في النص' : (drv.out > 0 ? 'يمين ' : 'شمال ') + Math.round(Math.abs(drv.out) * 100) + '%';
+  $('#dGas > i').style.height = gas * 100 + '%'; $('#dBrake > i').style.height = brake * 100 + '%';
+}
+function drvCenter() { drv.zero = drv.ang; drv.pzero = drv.pitch; drv.out = 0; haptic(20); toast('الدركسيون اتظبط على النص'); }
+function drvHead() {
+  $('#dGame').innerHTML = ic(S.drvGame === 'truck' ? 'truck' : 'car-front') + DGAMES[S.drvGame].n;
+  $('#dMode').innerHTML = ic(S.drvMode === 'mouse' ? 'mouse' : 'keyboard') + (S.drvMode === 'mouse' ? 'لف بالماوس' : 'لف بالكيبورد');
+}
+function drvButtons() {
+  const G = DGAMES[S.drvGame];
+  const html = list => list.map(b => `<button class="dbtn ${b[3]}${drv.tog[b[0]] ? ' on' : ''}" data-db="${b[0]}" aria-label="${b[4]}">${ic(b[1])}</button>`).join('');
+  $('#dTop').innerHTML = html(G.top); $('#dBot').innerHTML = html(G.bot);
+  $$('#drive [data-db]').forEach(el => {
+    const b = [...G.top, ...G.bot].find(x => x[0] === el.dataset.db);
+    let key = b[2];
+    const down = e => {
+      e.preventDefault(); haptic(12); el.classList.add('press');
+      key = b[2];
+      if (key === 'cam') { const cams = ['1', '2', '3', '4', '6', '8']; key = cams[drv.cam = (drv.cam + 1) % cams.length]; toast('كاميرا ' + key); }
+      const k = key; send({ t: 'gkd', k: [k] });
+      if (b[3] !== 'hold') setTimeout(() => send({ t: 'gku', k: [k] }), 70);
+      if (b[3] === 'tog' || b[3] === 'blink') {
+        drv.tog[b[0]] = !drv.tog[b[0]];
+        if (b[3] === 'blink' && drv.tog[b[0]]) ['bl', 'br', 'haz'].forEach(x => { if (x !== b[0] && x !== 'haz' && b[0] !== 'haz') drv.tog[x] = false; });
+        $$('#drive [data-db]').forEach(o => o.classList.toggle('on', !!drv.tog[o.dataset.db]));
+      }
+    };
+    const up = e => { e.preventDefault(); el.classList.remove('press'); if (b[3] === 'hold') send({ t: 'gku', k: [key] }); };
+    el.addEventListener('touchstart', down, { passive: false }); el.addEventListener('touchend', up, { passive: false }); el.addEventListener('touchcancel', up, { passive: false });
+    el.addEventListener('mousedown', down); el.addEventListener('mouseup', up);
+  });
+}
+function drvPedals() {
+  [['#dGas', 'gas'], ['#dBrake', 'brake']].forEach(([sel, k]) => {
+    const el = $(sel); let id = null;
+    const val = y => { const r = el.getBoundingClientRect(); const rel = Math.min(1, Math.max(0, (y - r.top) / r.height)); return Math.min(1, Math.max(0.4, 1.25 - rel * 0.85)); };
+    const on = v => { drv[k] = v; el.classList.toggle('on', v > 0); };
+    el.addEventListener('touchstart', e => { e.preventDefault(); const t = e.changedTouches[0]; id = t.identifier; on(val(t.clientY)); haptic(10); }, { passive: false });
+    el.addEventListener('touchmove', e => { e.preventDefault(); for (const t of e.changedTouches) if (t.identifier === id) on(val(t.clientY)); }, { passive: false });
+    const end = e => { for (const t of e.changedTouches) if (t.identifier === id) { id = null; on(0); } };
+    el.addEventListener('touchend', end); el.addEventListener('touchcancel', end);
+    el.addEventListener('mousedown', e => { on(val(e.clientY)); const mu = () => { on(0); removeEventListener('mouseup', mu); }; addEventListener('mouseup', mu); });
+  });
+}
+let drvWired = false;
+function drvStart() {
+  if (!drvWired) {
+    drvWired = true; drvPedals();
+    $('#dCenter').innerHTML = ic('crosshair'); $('#dSet').innerHTML = ic('settings');
+    $('#dRotate .rot').innerHTML = ic('smartphone');
+    tap($('#dCenter'), drvCenter); tap($('#dSet'), drvSettings);
+    tap($('#dGame'), () => { S.drvGame = S.drvGame === 'truck' ? 'race' : 'truck'; saveS(); drv.tog = {}; drvHead(); drvButtons(); });
+    tap($('#dMode'), () => { S.drvMode = S.drvMode === 'mouse' ? 'kb' : 'mouse'; saveS(); drvHead(); toast(S.drvMode === 'mouse' ? 'اللف بالماوس: فعّل Mouse steering في إعدادات اللعبة' : 'اللف بأزرار الكيبورد'); });
+    tap($('#dRotate'), () => $('#dRotate').classList.add('hidden'));
+  }
+  if (typeof DeviceMotionEvent !== 'undefined' && DeviceMotionEvent.requestPermission) DeviceMotionEvent.requestPermission().catch(() => {});
+  drvHead(); drvButtons();
+  drv.on = true; drv.out = 0; drv.lastT = 0; drv.pzero = null;
+  nat('setOrientation', { mode: 'landscape' }).catch(() => {
+    const el = document.documentElement;
+    Promise.resolve(el.requestFullscreen && el.requestFullscreen()).then(() => screen.orientation.lock('landscape')).catch(() => {});
+  });
+  nat('keepAwake', { on: true }).catch(() => {});
+  setTimeout(() => { $('#dRotate').classList.toggle('hidden', innerWidth > innerHeight); setTimeout(() => { drv.zero = drv.ang; drv.pzero = drv.pitch; }, 300); }, 500);
+  clearInterval(drv.tick); drv.tick = setInterval(drvStep, 25);
+}
+function drvStop() {
+  if (!drv.on) return;
+  drv.on = false; clearInterval(drv.tick); drv.gas = drv.brake = 0;
+  send({ t: 'drv', op: 'off' });
+  nat('setOrientation', { mode: 'free' }).catch(() => { try { screen.orientation.unlock(); if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {} });
+  nativeState();
+}
+addEventListener('resize', () => { if (drv.on && innerWidth > innerHeight) $('#dRotate').classList.add('hidden'); });
+function drvSettings() {
+  const sl = (id, t, min, max, step, val, note) => `<div class="dsl"><label><span>${t}</span><b id="${id}V"></b></label><input class="drange" type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><small>${note}</small></div>`;
+  const ch = (k, opts) => `<div class="chips" style="flex-wrap:wrap;margin:6px 0 2px">${opts.map(o => `<button class="chip ${S[k] === o[0] ? 'on' : ''}" data-k="${k}" data-v="${o[0]}">${o[1]}</button>`).join('')}</div>`;
+  sheet(`<h2>ظبط السواقة</h2>
+    ${sl('sAng', 'الحساسية', 10, 90, 1, 100 - S.drvAngle, 'قد إيه تميل الموبايل عشان الدركسيون يلف للآخر')}
+    ${sl('sRate', 'سرعة لف الدركسيون', 1, 10, 1, S.drvRate, 'أبطأ = بيلف بالراحة زي دركسيون الشاحنة حتى لو لفّيت الموبايل بسرعة')}
+    ${sl('sDead', 'منطقة النص', 0, 10, 1, S.drvDead, 'ميلة صغيرة حوالين النص مش بتلف، عشان العربية تمشي مستقيمة')}
+    ${S.drvMode === 'mouse' ? sl('sRng', 'مدى الماوس', 100, 2000, 50, S.drvRange, 'لو الدركسيون في اللعبة مش بيوصل للآخر كبّره، ولو بيوصل بدري صغّره') : ''}
+    <p style="margin-top:8px"><b>البنزين والفرامل</b></p>${ch('drvPedal', [['touch', 'بالضغط على الشاشة'], ['tilt', 'بالميل لقدام وورا']])}
+    <p style="margin-top:8px"><b>أزرار اللعبة</b></p>${ch('drvKeys', [['wasd', 'W A S D'], ['arrows', 'الأسهم']])}
+    <label class="row" style="margin-top:12px;gap:8px"><input type="checkbox" id="sInv" ${S.drvInvert ? 'checked' : ''}> <span>اعكس اتجاه اللف</span></label>
+    <div class="acts"><button class="btn" id="sOk">تمام</button></div>`, el => {
+    const upd = () => {
+      S.drvAngle = 100 - +$('#sAng', el).value; S.drvRate = +$('#sRate', el).value; S.drvDead = +$('#sDead', el).value;
+      if ($('#sRng', el)) S.drvRange = +$('#sRng', el).value;
+      $('#sAngV', el).textContent = S.drvAngle + '° = لف كامل';
+      $('#sRateV', el).textContent = S.drvRate >= 10 ? 'فوري' : S.drvRate;
+      $('#sDeadV', el).textContent = S.drvDead + '°';
+      if ($('#sRng', el)) $('#sRngV', el).textContent = S.drvRange;
+      saveS();
+    };
+    $$('input[type=range]', el).forEach(i => i.addEventListener('input', upd)); upd();
+    $$('[data-k]', el).forEach(b => tap(b, () => { S[b.dataset.k] = b.dataset.v; saveS(); if (b.dataset.k === 'drvPedal') drv.pzero = drv.pitch; $$(`[data-k=${b.dataset.k}]`, el).forEach(o => o.classList.toggle('on', o === b)); }));
+    $('#sInv', el).onchange = e => { S.drvInvert = e.target.checked; saveS(); };
+    tap($('#sOk', el), closeSheet);
+  });
+}
 
 /* ---------- phone volume buttons ---------- */
 let volStep = 0;

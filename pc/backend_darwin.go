@@ -527,3 +527,6 @@ func trayNotify(title, msg string) {
 }
 
 func stubLines(clear bool) []string { return nil }
+
+// Games read normal key events on the Mac.
+func beGameKey(name string, down bool) bool { return beKey(name, down) }

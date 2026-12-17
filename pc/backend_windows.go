@@ -216,6 +216,28 @@ func beKey(name string, down bool) bool {
 	return true
 }
 
+// beGameKey presses a key by its hardware scan code. Games that read the keyboard
+// through DirectInput / raw input (Euro Truck and most racing games) only see these.
+func beGameKey(name string, down bool) bool {
+	k, ok := vkTable[name]
+	if !ok {
+		return false
+	}
+	scan, _, _ := pMapVirtualKey.Call(uintptr(k.vk), 0)
+	if scan == 0 {
+		return beKey(name, down)
+	}
+	in := keyInput{typ: 1, scan: uint16(scan), flags: 0x0008}
+	if k.ext {
+		in.flags |= 0x0001
+	}
+	if !down {
+		in.flags |= 0x0002
+	}
+	pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	return true
+}
+
 func beText(s string) {
 	for _, r := range s {
 		switch r {

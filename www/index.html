@@ -39,6 +39,7 @@
   <header id="top">
     <button id="pcBtn" class="pcbtn"><span class="pcdot"></span><span class="pctx"><b id="pcName">—</b><small id="ctx"></small></span></button>
     <div class="topacts">
+      <button class="ib" id="goDrive" aria-label="سواقة"></button>
       <button class="ib" id="goScreen" aria-label="الشاشة"></button>
       <button class="ib" id="goChat" aria-label="المشاركة"><i class="badge hidden" id="chatBadge"></i></button>
       <button class="ib" id="goSettings" aria-label="الإعدادات"></button>
@@ -64,6 +65,20 @@
   <div id="view"><img id="viewImg" alt=""><div id="viewCur" class="hidden"></div><div class="viewmsg" id="viewMsg">بيجيب شاشة الكمبيوتر...</div><div class="live" id="vLive"><i></i><span></span></div></div>
   <div class="vtools"><button class="tool" id="vKb"></button><button class="tool" id="vFit"></button><button class="tool" id="vShot"></button></div>
   <p class="vhint">لمسة = كليك · لمستين = دبل كليك · ضغطة طويلة = كليك يمين · صباعين = تكبير</p>
+</section>
+
+<section id="pg-drive" class="page hidden">
+  <header class="phead dhead"><button class="ib back" data-back></button><b>سواقة</b><span class="sp"></span><button class="chip" id="dGame"></button><button class="chip" id="dMode"></button><button class="ib" id="dCenter" aria-label="صفّر الدركسيون"></button><button class="ib" id="dSet" aria-label="ظبط السواقة"></button></header>
+  <div id="drive">
+    <div class="pedal" id="dBrake"><i></i><span class="pl"></span><b>فرامل</b></div>
+    <div class="dmid">
+      <div class="dbtns" id="dTop"></div>
+      <div class="wheelw"><div id="dWheel"><svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="86" class="rim"/><circle cx="100" cy="100" r="86" class="rim2"/><path d="M14 100 H70 M130 100 H186 M100 130 V186" class="spoke"/><circle cx="100" cy="100" r="30" class="hub"/><rect x="96" y="8" width="8" height="18" rx="3" class="mark"/></svg></div><div class="dval" id="dVal">0°</div></div>
+      <div class="dbtns" id="dBot"></div>
+    </div>
+    <div class="pedal gas" id="dGas"><i></i><span class="pl"></span><b>بنزين</b></div>
+  </div>
+  <div id="dRotate" class="hidden"><div class="rot"></div><b>لف الموبايل بالعرض</b><small>وامسكه بإيديك الاتنين زي الدركسيون</small></div>
 </section>
 
 <section id="pg-chat" class="page hidden">

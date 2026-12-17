@@ -69,6 +69,8 @@ type client struct {
 	batt   int
 	chg    bool
 	model  string
+	drv    *drive
+	gheld  map[string]bool
 }
 
 func (c *client) send(v any) {
@@ -526,7 +528,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &client{ws: ws, remote: r.RemoteAddr, held: map[string]bool{}, btn: map[int]bool{}}
+	c := &client{ws: ws, remote: r.RemoteAddr, held: map[string]bool{}, gheld: map[string]bool{}, btn: map[int]bool{}}
 	nonce := randHex(16)
 	s.mu.Lock()
 	s.clients[c] = true
@@ -537,6 +539,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		for k := range c.held {
 			beKey(k, false)
 		}
+		for k := range c.gheld {
+			beGameKey(k, false)
+		}
+		c.driveStop()
 		for b := range c.btn {
 			beButton(b, false)
 		}
@@ -769,6 +775,17 @@ func (s *Server) handle(c *client, m *msg) {
 	case "kd":
 		if len(m.K) == 1 && beKey(m.K[0], true) {
 			c.held[m.K[0]] = true
+		}
+	case "drv":
+		c.driveUpdate(m)
+	case "gkd": // game buttons (horn, lights...): sent the way games read the keyboard
+		if len(m.K) == 1 && beGameKey(m.K[0], true) {
+			c.gheld[m.K[0]] = true
+		}
+	case "gku":
+		if len(m.K) == 1 {
+			beGameKey(m.K[0], false)
+			delete(c.gheld, m.K[0])
 		}
 	case "ku":
 		if len(m.K) == 1 {

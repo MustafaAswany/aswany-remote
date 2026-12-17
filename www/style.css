@@ -390,3 +390,38 @@ input[type=range]{padding:0;height:28px;accent-color:var(--acc);background:none;
 /* quick strip: icon-only buttons so a whole group always fits */
 .smg .sm{width:48px;padding:0;justify-content:center;font-size:0;gap:0}
 .smg .sm svg{width:20px;height:20px}
+
+/* ---------- driving ---------- */
+.dhead .chip{white-space:nowrap}
+#drive{direction:ltr;flex:1;min-height:0;display:grid;grid-template-columns:minmax(96px,22%) 1fr minmax(96px,22%);gap:10px;padding:10px 10px calc(10px + var(--sab));touch-action:none;user-select:none;-webkit-user-select:none}
+.pedal{position:relative;border-radius:22px;background:var(--s1);border:1px solid var(--line);overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding-bottom:16px;touch-action:none}
+.pedal>i{position:absolute;left:0;right:0;bottom:0;height:0;background:linear-gradient(to top,color-mix(in srgb,var(--mut) 55%,transparent),transparent);transition:height .05s}
+.pedal.gas>i{background:linear-gradient(to top,var(--acc),color-mix(in srgb,var(--acc) 15%,transparent))}
+.pedal .pl{position:absolute;inset:14px 16px 56px;border-radius:14px;background:repeating-linear-gradient(0deg,#ffffff10 0 6px,transparent 6px 16px);pointer-events:none}
+.pedal b{position:relative;font-size:15px}
+.pedal.on{border-color:var(--acc)}
+.dmid{display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-width:0;gap:6px}
+.wheelw{flex:1;min-height:0;display:grid;place-items:center;position:relative;width:100%}
+#dWheel{height:100%;max-height:min(46vh,240px);aspect-ratio:1;will-change:transform}
+#dWheel svg{width:100%;height:100%}
+#dWheel .rim{fill:none;stroke:#2b2626;stroke-width:22}
+#dWheel .rim2{fill:none;stroke:#3a3332;stroke-width:3;stroke-dasharray:2 7}
+#dWheel .spoke{stroke:#2b2626;stroke-width:18;stroke-linecap:round;fill:none}
+#dWheel .hub{fill:#1d1a1a;stroke:#3a3332;stroke-width:3}
+#dWheel .mark{fill:var(--acc)}
+.dval{position:absolute;bottom:0;font:600 13px/1 var(--font, inherit);color:var(--mut);direction:rtl}
+.dbtns{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.dbtn{min-width:46px;height:44px;padding:0 10px;border-radius:14px;background:var(--s1);border:1px solid var(--line);color:var(--tx);display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;touch-action:none}
+.dbtn svg{width:20px;height:20px}
+.dbtn.on{background:color-mix(in srgb,var(--acc) 25%,var(--s1));border-color:var(--acc)}
+.dbtn.blink.on{animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{background:var(--s1);border-color:var(--line)}}
+#dRotate{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;z-index:2}
+#dRotate .rot svg{width:64px;height:64px;color:var(--acc);animation:rotHint 2.2s ease-in-out infinite}
+@keyframes rotHint{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+#dRotate small{color:var(--mut)}
+@media (orientation:portrait){#drive{grid-template-columns:1fr 1fr;grid-template-rows:1fr 34%}.dmid{grid-column:1/3;grid-row:1}.pedal{grid-row:2}}
+.drange{width:100%}
+.dsl{display:flex;flex-direction:column;gap:4px;margin:10px 0}
+.dsl label{display:flex;justify-content:space-between;font-size:14px}
+.dsl small{color:var(--mut)}

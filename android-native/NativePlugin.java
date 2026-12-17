@@ -488,6 +488,26 @@ public class NativePlugin extends Plugin {
         });
     }
 
+    // Driving mode holds the screen sideways so tilting the phone like a wheel never flips it.
+    @PluginMethod
+    public void setOrientation(final PluginCall call) {
+        final String mode = call.getString("mode", "free");
+        getActivity().runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                int o = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+                if ("landscape".equals(mode)) {
+                    int rot = getActivity().getWindowManager().getDefaultDisplay().getRotation();
+                    o = rot == android.view.Surface.ROTATION_270
+                        ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                        : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+                }
+                getActivity().setRequestedOrientation(o);
+                call.resolve();
+            }
+        });
+    }
+
     @PluginMethod
     @SuppressWarnings("deprecation")
     public void vibrate(PluginCall call) {

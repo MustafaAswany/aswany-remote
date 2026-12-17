@@ -190,3 +190,5 @@ func startMedia(on func(MediaState)) (func(string, float64), func(), error) {
 }
 
 func beReveal(p string) { rec("reveal %s", p) }
+
+func beGameKey(name string, down bool) bool { return beKey(name, down) }
