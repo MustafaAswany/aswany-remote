@@ -61,7 +61,6 @@ func beOpenUI(u string)          { beOpen(u) }
 func beAutostartGet() bool       { return false }
 func beAutostartSet(on bool)     {}
 func beSingleInstance() bool     { return true }
-func beSelfUpdate() error        { return nil }
 func beAutoUpdateOK() bool       { return false }
 func bePauseMedia(on bool)       { rec("pause %v", on) }
 
@@ -231,3 +230,17 @@ func padInstall() error {
 func padLibCheck() error { return nil }
 
 func beStayAwake() {}
+
+func beApplyUpdate(to int, prog func(got, size int64), step func(string)) error {
+	if os.Getenv("ASWANY_UPDFAIL") != "" {
+		return userError{"التنزيل اتقطع. اتأكد من الإنترنت وجرّب تاني.", fmt.Errorf("test")}
+	}
+	for i := int64(1); i <= 20; i++ {
+		prog(i*600000, 12000000)
+		time.Sleep(100 * time.Millisecond)
+	}
+	step("installing")
+	time.Sleep(time.Second)
+	Version = verName(to)
+	return nil
+}

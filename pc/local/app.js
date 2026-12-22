@@ -46,33 +46,82 @@ function render() {
     if (!info.perm.ax) w += `<div class="warn">${ic('hand')}<span class="sp">لازم تسمح للبرنامج يتحكم في الماوس والكيبورد: فعّل Aswany Remote في <b>Accessibility</b>.</span><button class="btn" data-perm="ax">افتح الإعدادات</button></div>`;
     if (!info.perm.screen) w += `<div class="warn">${ic('monitor')}<span class="sp">عشان تشوف الشاشة من الموبايل: فعّله في <b>Screen Recording</b> وبعدها اقفل البرنامج وافتحه.</span><button class="btn alt" data-perm="screen">افتح الإعدادات</button></div>`;
   }
-  if (info.update) w += `<div class="warn">${ic('download')}<span class="sp">في تحديث جديد — هيتثبت لوحده أول ما الموبايل يقفل الاتصال.</span></div>`;
   if (!info.ips.length) w += `<div class="warn">${ic('wifi-off')}<span class="sp">الكمبيوتر مش متصل بأي شبكة.</span></div>`;
   $('#warns').innerHTML = w;
   document.querySelectorAll('[data-perm]').forEach(b => b.onclick = () => post('/api/perm?open=' + b.dataset.perm));
   // settings
   const nm = $('#name'); if (document.activeElement !== nm) nm.value = info.name;
-  $('#verTxt').innerHTML = info.update ? `النسخة اللي عندك <b>${esc(info.ver)}</b> — <span style="color:var(--acc)">في نسخة أحدث جاهزة.</span>` : `النسخة اللي عندك <b>${esc(info.ver)}</b>. البرنامج بيشيك لوحده كل ساعة وبيحدّث نفسه لما مفيش موبايل متوصل.`;
-  if (!updBusy) $('#updNow').textContent = info.update ? 'حدّث دلوقتي' : 'شيك على تحديث';
   $('#permCard').hidden = info.os !== 'darwin';
   $('#auto').checked = info.autostart; $('#openLan').checked = !!info.openLan;
   const d = info.devices || [];
   $('#devs').innerHTML = d.length ? d.map(x => `<div class="dev">${ic('smartphone')}<b>${esc(x.Name)}</b><small>${x.Online ? '<span style="color:var(--ok)">متصل دلوقتي</span>' : 'آخر مرة ' + new Date(x.Last * 1000).toLocaleDateString('ar-EG')}</small><button class="btn ghost" data-rm="${esc(x.ID)}">انسى</button></div>`).join('') : '<div class="empty">لسه مفيش موبايل مربوط.</div>';
   document.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { info = await api('/api/revoke?id=' + encodeURIComponent(b.dataset.rm), { method: 'POST' }); render(); });
   $('#chatTitle').textContent = conns.length ? 'المشاركة مع ' + (conns[0].model || conns[0].name) : 'المشاركة';
+  drawUpd();
   if (info.chatSeq > seq) pullChat();
 }
-async function refresh() { try { info = await api('/api/info'); render(); } catch (e) { $('#side').innerHTML = '<b>البرنامج مقفول</b>'; } }
+
+/* ---------- updates: every step is shown, and the result is said out loud ---------- */
+const mb = n => (n / 1048576).toFixed(1);
+const updBusy = () => info && info.upd && ['checking', 'downloading', 'confirm', 'installing'].includes(info.upd.st);
+let updSeen = '';
+function updView(home) {
+  const u = info.upd || { st: 'idle' }, ver = `<b dir="ltr">${esc(info.ver)}</b>`;
+  const box = (cls, icon, title, text, extra) => `<div class="upd ${cls}">${icon === 'spin' ? '<span class="spin"></span>' : ic(icon)}<div class="ub"><b>${title}</b>${text ? `<p>${text}</p>` : ''}${extra || ''}</div></div>`;
+  const btns = (...b) => `<div class="row ubtn">${b.join('')}</div>`;
+  const go = t => `<button class="btn" data-u="go">${t}</button>`, site = '<button class="btn ghost" data-u="site">نزّلها بإيدك</button>', chk = '<button class="btn alt" data-u="check">شيك على تحديث</button>', ok = '<button class="btn alt" data-u="ok">تمام</button>';
+  const to = `<b dir="ltr">${esc(u.to || '')}</b>`;
+  switch (u.st) {
+    case 'checking': return home ? '' : box('', 'spin', 'بيشيك على تحديث…', `نسختك دلوقتي ${ver}`);
+    case 'available': return box('new', 'download', `في نسخة جديدة ${to}`, `نسختك دلوقتي ${ver}. التحديث بياخد أقل من دقيقة، والبرنامج هيقفل ويفتح لوحده.`, btns(go('حدّث دلوقتي')));
+    case 'downloading': { const p = u.size ? Math.min(100, Math.round((u.got || 0) / u.size * 100)) : 0;
+      return box('new', 'spin', `بينزّل النسخة ${to}`, '', `<div class="bar"><i style="width:${p}%"></i></div><p class="unum"><span>${p}%</span><span dir="ltr">${u.size ? mb(u.got || 0) + ' / ' + mb(u.size) + ' MB' : ''}</span></p>`); }
+    case 'confirm': return box('new', 'hand', 'وافق على رسالة ويندوز', 'ظهرت رسالة بتسأل تسمح للبرنامج يعمل تغييرات. دوس Yes عشان التحديث يتثبت.');
+    case 'installing': return box('new', 'spin', `بيثبّت النسخة ${to}`, 'البرنامج هيقفل ويفتح لوحده بعد ثواني. سيب النافذة دي مفتوحة.');
+    case 'done': return box('ok', 'circle-check', `التحديث اتثبت`, `كنت على <b dir="ltr">${esc(u.from || '')}</b> ودلوقتي على ${ver}.`, btns(ok));
+    case 'failed': return box('bad', 'triangle-alert', u.to ? `التحديث لنسخة ${to} ماكملش` : 'معرفش يشيك على التحديث', `${esc(u.err)}<br>نسختك ${ver} لسه شغالة عادي.`, btns(u.to ? go('جرّب تاني') : '<button class="btn" data-u="check">جرّب تاني</button>', site));
+    case 'latest': return home ? '' : box('ok', 'circle-check', 'عندك آخر نسخة', `نسختك ${ver}`, btns(chk));
+    default: return home ? '' : box('', 'download', `نسختك ${ver}`, 'البرنامج بيشيك كل ساعة، وبيحدّث نفسه لما مفيش موبايل متصل.', btns(chk));
+  }
+}
+function drawUpd() {
+  const key = JSON.stringify([info.upd, info.ver]);
+  if (key === updSeen) return; updSeen = key;
+  $('#updSet').innerHTML = updView(false); $('#updHome').innerHTML = updView(true);
+  document.querySelectorAll('[data-u]').forEach(b => b.onclick = async () => {
+    const a = b.dataset.u;
+    if (a === 'site') return openUrl(info.site);
+    if (a === 'check') { info.upd = { st: 'checking' }; drawUpd(); }
+    if (a === 'go') { info.upd = { st: 'checking' }; drawUpd(); show('set'); }
+    try { info = await api('/api/update' + (a === 'check' ? '?check=1' : a === 'ok' ? '?ok=1' : ''), { method: 'POST' }); render(); } catch (e) {}
+    loop();
+  });
+}
+
+/* ---------- keeping the window in step with the program ---------- */
+let goneAt = 0, wasUpd = false, myVer = '', loopT = 0;
+function drawGone() {
+  const g = $('#gone'), s = (Date.now() - goneAt) / 1000;
+  if (!goneAt || s < 2.5) { if (!goneAt) g.hidden = true; return; }
+  const upd = wasUpd && s < 45, v = info ? info.ver : '';
+  g.hidden = false;
+  g.innerHTML = upd ? `<div class="gbox"><span class="spin"></span><b>بيعيد تشغيل البرنامج بالنسخة الجديدة…</b><p>ثواني وهيرجع لوحده.</p></div>`
+    : `<div class="gbox">${ic('unplug')}<b>البرنامج مقفول</b><p>${wasUpd ? 'قفل عشان يتحدّث وماردش يفتح لوحده. ' : ''}افتح <b>Aswany Remote</b> من قايمة البرامج، والنافذة دي هترجع تشتغل لوحدها.</p></div>`;
+  $('#side').innerHTML = '<b>البرنامج مقفول</b>';
+}
+async function refresh() {
+  try {
+    const n = await api('/api/info');
+    if (myVer && n.ver !== myVer) { try { sessionStorage.setItem('tab', tab); } catch (e) {} location.reload(); return; } // a new version answers: load its window too
+    myVer = n.ver; info = n; goneAt = 0; wasUpd = updBusy();
+    if (n.go) show(n.go);
+    render();
+  } catch (e) { if (!goneAt) goneAt = Date.now(); }
+  drawGone();
+}
+async function loop() { clearTimeout(loopT); const me = loopT = -1; await refresh(); if (loopT === me) loopT = setTimeout(loop, goneAt || updBusy() ? 400 : 2000); }
 $('#saveName').onclick = async () => { info = await api('/api/rename?name=' + encodeURIComponent($('#name').value), { method: 'POST' }); render(); };
 $('#auto').onchange = async e => { info = await api('/api/autostart?on=' + (e.target.checked ? 1 : 0), { method: 'POST' }); render(); };
-let updBusy = false;
-$('#updNow').onclick = async () => {
-  if (updBusy) return; updBusy = true; const b = $('#updNow');
-  if (info.update) { b.textContent = 'بينزّل التحديث… البرنامج هيقفل ويفتح لوحده'; await post('/api/update'); return; }
-  b.textContent = 'بيشيك…'; info = await api('/api/update?check=1', { method: 'POST' }); updBusy = false; render();
-  if (!info.update) { b.textContent = 'عندك آخر نسخة ✓'; setTimeout(() => render(), 2500); }
-};
-$('#updSite').onclick = () => post('/api/openurl?u=' + encodeURIComponent(info.site));
 $('#permReset').onclick = () => post('/api/perm?open=reset');
 $('#openLan').onchange = async e => { info = await api('/api/open?on=' + (e.target.checked ? 1 : 0), { method: 'POST' }); render(); };
 
@@ -136,5 +185,6 @@ document.addEventListener('drop', e => { if (e.dataTransfer && e.dataTransfer.fi
 $('#shotBtn').onclick = async () => { await post('/api/chat/shot'); setTimeout(pullChat, 600); };
 $('#clearBtn').onclick = async () => { if (!confirm('تمسح كل المحادثة؟ (الملفات اللي جت من الموبايل هتفضل في Downloads)')) return; await post('/api/chat/clear'); chat = []; seq = 0; renderChat(); };
 
-refresh(); pullChat(); setInterval(refresh, 2000);
+loop(); pullChat();
+try { const t = sessionStorage.getItem('tab'); if (t) { sessionStorage.removeItem('tab'); show(t); } } catch (e) {}
 if (location.hash === '#chat') show('chat');

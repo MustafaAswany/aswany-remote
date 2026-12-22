@@ -43,11 +43,9 @@ func goTrayStatus() *C.char {
 func goTrayFlags() C.int {
 	f := 0
 	if traySrv != nil {
-		traySrv.mu.Lock()
-		if traySrv.updBuild > 0 {
+		if _, next := traySrv.upd.get(); next > 0 {
 			f |= 1
 		}
-		traySrv.mu.Unlock()
 	}
 	if beAutostartGet() {
 		f |= 2
@@ -77,21 +75,9 @@ func goTrayClick(tag C.int) {
 		case 3:
 			os.MkdirAll(beDownloadsDir(), 0o755)
 			beOpen(beDownloadsDir())
-		case 4:
-			trayNotify("Aswany Remote", "بينزّل التحديث...")
-			if beSelfUpdate() != nil {
-				beOpen(pagesURL)
-			}
-		case 8:
-			traySrv.checkUpdate()
-			if traySrv.updBuild > 0 {
-				trayNotify("Aswany Remote", "في نسخة جديدة — بينزّلها ويثبتها دلوقتي...")
-				if beSelfUpdate() != nil {
-					beOpen(pagesURL)
-				}
-			} else {
-				trayNotify("Aswany Remote", "عندك آخر نسخة ("+Version+")")
-			}
+		case 4, 8: // the window shows every step and the result
+			go traySrv.upd.install()
+			traySrv.openAt("set")
 		case 5:
 			beOpen(pagesURL)
 		case 6:

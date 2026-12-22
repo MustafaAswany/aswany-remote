@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/jpeg"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -773,31 +774,76 @@ func looksLikeExe(p string) bool {
 	return string(b) == "MZ" && fi != nil && fi.Size() > 1<<20
 }
 
-// beSelfUpdate swaps the exe in place and restarts; falls back to the installer.
-func beSelfUpdate() error {
+// beApplyUpdate downloads the new exe next to this one, makes sure it runs and really is the
+// new version, swaps the two and restarts. If the folder is not writable the full installer is
+// used, which needs the person to accept the Windows prompt.
+func beApplyUpdate(to int, prog func(got, size int64), step func(string)) error {
 	exe, err := os.Executable()
-	if err == nil {
-		tmp, old := exe+".new", exe+".old"
-		if httpDownload(pagesURL+"AswanyRemote.exe", tmp) == nil && looksLikeExe(tmp) {
-			os.Remove(old)
-			if os.Rename(exe, old) == nil {
-				if os.Rename(tmp, exe) == nil {
-					if exec.Command(exe, "--tray", "--wait").Start() == nil {
-						trayRemove()
-						os.Exit(0)
-					}
-				}
-				os.Remove(exe)
-				os.Rename(old, exe)
-			}
-		}
-		os.Remove(tmp)
-	}
-	p := filepath.Join(os.TempDir(), "AswanyRemote-Setup.exe")
-	if err := httpDownload(pagesURL+"AswanyRemote-Setup.exe", p); err != nil {
+	if err != nil {
 		return err
 	}
-	return exec.Command(p, "/SILENT").Start()
+	dir := filepath.Dir(exe)
+	tmp, old := filepath.Join(dir, "AswanyRemote.new.exe"), exe+".old"
+	if f, err := os.Create(tmp); err != nil {
+		log.Println("update: folder not writable, using the installer:", err)
+		return installerUpdate(to, prog, step)
+	} else {
+		f.Close()
+	}
+	defer os.Remove(tmp)
+	if err := download(pagesURL+"AswanyRemote.exe?v="+itoa(to), tmp, prog); err != nil {
+		return err
+	}
+	if !looksLikeExe(tmp) {
+		return userError{"الملف اللي نزل مش سليم. جرّب تاني.", errors.New("not an exe")}
+	}
+	out, err := hiddenCmd(tmp, "--version").Output()
+	if err != nil {
+		return userError{"ويندوز منع النسخة الجديدة من التشغيل. ممكن يكون الأنتي فايرس. نزّلها من صفحة التحميل.", err}
+	}
+	if got := strings.TrimSpace(string(out)); got != verName(to) {
+		return userError{"الموقع لسه بيوزّع النسخة القديمة. جرّب بعد حوالي 10 دقايق.", errors.New("downloaded " + got + ", wanted " + verName(to))}
+	}
+	step("installing")
+	time.Sleep(1500 * time.Millisecond) // let the window show it
+	os.Remove(old)
+	if _, err := os.Stat(old); err == nil {
+		os.Rename(old, old+"."+itoa(int(time.Now().Unix())))
+	}
+	if err := os.Rename(exe, old); err != nil {
+		log.Println("update: cannot move the old exe, using the installer:", err)
+		return installerUpdate(to, prog, step)
+	}
+	if err := os.Rename(tmp, exe); err != nil {
+		os.Rename(old, exe)
+		return err
+	}
+	if err := exec.Command(exe, "--tray", "--wait").Start(); err != nil {
+		os.Remove(exe)
+		os.Rename(old, exe)
+		return userError{"النسخة الجديدة ماردتش تفتح، فرجّعت القديمة.", err}
+	}
+	log.Println("update: new copy started, closing this one")
+	trayRemove()
+	os.Exit(0)
+	return nil
+}
+
+func installerUpdate(to int, prog func(got, size int64), step func(string)) error {
+	p := filepath.Join(os.TempDir(), "AswanyRemote-Setup.exe")
+	if err := download(pagesURL+"AswanyRemote-Setup.exe?v="+itoa(to), p, prog); err != nil {
+		return err
+	}
+	step("confirm")
+	verb, _ := syscall.UTF16PtrFromString("runas")
+	file, _ := syscall.UTF16PtrFromString(p)
+	args, _ := syscall.UTF16PtrFromString("/SILENT")
+	r, _, _ := syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW").Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(file)), uintptr(unsafe.Pointer(args)), 0, 1)
+	if r <= 32 {
+		return userError{"إذن ويندوز اترفض، فالتحديث ماتثبتش. جرّب تاني ووافق عليه.", errors.New("ShellExecute " + itoa(int(r)))}
+	}
+	step("installing")
+	return nil
 }
 
 func stubLines(clear bool) []string { return nil }

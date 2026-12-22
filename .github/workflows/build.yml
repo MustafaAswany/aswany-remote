@@ -57,6 +57,10 @@ jobs:
           go build -trimpath -ldflags "-H=windowsgui -s -w -X main.Version=1.${VERSION}" -o AswanyRemote.exe .
           ls -la AswanyRemote.exe
 
+      - name: Test a real self-update on Windows
+        shell: bash
+        run: bash tools/test-update.sh
+
       - name: Build installer
         shell: pwsh
         run: |
@@ -187,6 +191,9 @@ jobs:
         run: |
           test -f site-out/AswanyRemote-Setup.exe || echo "::warning::مفيش نسخة ويندوز المرة دي"
           test -f site-out/AswanyRemote-mac.dmg || echo "::warning::مفيش نسخة ماك المرة دي"
+          # The Mac copy is offered as an update only when it was really built this time.
+          MACV=0; test -f site-out/AswanyRemote-mac.zip && MACV=${VERSION}
+          echo "{\"build\": ${VERSION}, \"version\": \"1.${VERSION}\", \"mac\": ${MACV}}" > site-out/version.json
 
       - uses: actions/setup-node@v4
         with:

@@ -163,11 +163,10 @@ func trayMenu() {
 		chk = 0x8
 	}
 	add(cmdAutostart, "يشتغل مع الويندوز", chk)
-	traySrv.mu.Lock()
-	upd := traySrv.updBuild
-	traySrv.mu.Unlock()
-	if upd > 0 {
-		add(cmdUpdate, "تحديث جديد — ثبّته دلوقتي", 0)
+	if _, next := traySrv.upd.get(); next > 0 {
+		add(cmdUpdate, "ثبّت التحديث الجديد ("+verName(next)+")", 0)
+	} else {
+		add(cmdUpdate, "شيك على تحديث", 0)
 	}
 	add(cmdSite, "صفحة التحميل (تطبيق الموبايل)", 0)
 	pAppendMenu.Call(m, 0x800, 0, 0)
@@ -190,14 +189,9 @@ func trayMenu() {
 		beAutostartSet(chk == 0)
 	case cmdSite:
 		beOpen(pagesURL)
-	case cmdUpdate:
-		go func() {
-			trayNotify("Aswany Remote", "بينزّل التحديث...")
-			if err := traySrv.RunUpdate(); err != nil {
-				trayNotify("Aswany Remote", "التحديث فشل، جرّب من صفحة التحميل")
-				beOpen(pagesURL)
-			}
-		}()
+	case cmdUpdate: // the window shows every step and the result
+		go traySrv.upd.install()
+		go traySrv.openAt("set")
 	case cmdQuit:
 		pShellNotifyIcon.Call(2, uintptr(unsafe.Pointer(trayData())))
 		os.Exit(0)

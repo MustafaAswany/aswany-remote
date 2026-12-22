@@ -34,7 +34,6 @@ var localFS embed.FS
 
 const (
 	basePort = 8765
-	pagesURL = "https://mustafaaswany.github.io/aswany-remote/"
 )
 
 type Device struct {
@@ -106,7 +105,8 @@ type Server struct {
 	lastPop   time.Time
 	apps      []AppLink
 	appsTime  time.Time
-	updBuild  int
+	upd       *updater
+	uiGo      string // page the window should jump to
 	outbox    map[string]outItem
 	media     *mediaHub
 	chat      *chatStore
@@ -126,7 +126,7 @@ func newPin() string {
 }
 
 func NewServer() *Server {
-	s := &Server{clients: map[*client]bool{}, outbox: map[string]outItem{}, media: &mediaHub{}, nonces: map[string]time.Time{}, pin: newPin(), qrKey: randHex(12), qrTime: time.Now()}
+	s := &Server{clients: map[*client]bool{}, outbox: map[string]outItem{}, media: &mediaHub{}, upd: &updater{s: UpdState{St: "idle"}}, nonces: map[string]time.Time{}, pin: newPin(), qrKey: randHex(12), qrTime: time.Now()}
 	dir := beConfigDir()
 	os.MkdirAll(dir, 0o700)
 	s.cfgPath = filepath.Join(dir, "config.json")
@@ -353,12 +353,15 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		beOpenPerm(q.Get("open"))
 		s.mu.Lock()
 	case "/api/update":
-		have := s.updBuild > 0
 		s.mu.Unlock()
-		if q.Get("check") == "1" {
-			s.checkUpdate()
-		} else if have {
-			go func() { log.Println("manual update:", s.RunUpdate()) }()
+		switch {
+		case q.Get("check") == "1":
+			s.upd.check()
+		case q.Get("ok") == "1": // the result was seen
+			s.upd.set(func(u *UpdState) { *u = UpdState{St: "idle"} })
+		default:
+			go s.upd.install()
+			time.Sleep(50 * time.Millisecond)
 		}
 		s.mu.Lock()
 	case "/api/show":
@@ -411,10 +414,12 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(conns, func(i, j int) bool { return conns[i].Since < conns[j].Since })
 	out := map[string]any{
 		"name": s.cfg.Name, "port": s.port, "pin": s.pin, "key": s.qrKey, "ips": localIPs(),
-		"connected": conns, "chatSeq": s.chat.lastSeq(), "devices": devs, "ver": Version, "update": s.updBuild, "site": pagesURL,
+		"connected": conns, "chatSeq": s.chat.lastSeq(), "devices": devs, "ver": Version, "go": s.uiGo, "site": pagesURL,
 		"locked": time.Now().Before(s.pinLock), "openLan": s.cfg.OpenLAN,
 	}
+	s.uiGo = ""
 	s.mu.Unlock()
+	out["upd"], out["update"] = s.upd.get()
 	out["autostart"] = beAutostartGet()
 	out["os"] = runtime.GOOS
 	out["perm"] = bePerm()
@@ -452,6 +457,14 @@ func (s *Server) udpResponder() {
 		b, _ := json.Marshal(map[string]any{"app": "aswany-remote", "name": name, "id": s.cfg.ID, "port": s.port, "ver": Version})
 		pc.WriteTo(b, addr)
 	}
+}
+
+// openAt brings up the window on one of its pages (home, chat, set).
+func (s *Server) openAt(tab string) {
+	s.mu.Lock()
+	s.uiGo = tab
+	s.mu.Unlock()
+	beOpenUI(s.PairURL())
 }
 
 func (s *Server) kickAll() {
@@ -1034,38 +1047,24 @@ func (s *Server) updateLoop() {
 	time.Sleep(20 * time.Second)
 	var tried time.Time
 	for {
-		s.checkUpdate()
-		s.mu.Lock()
-		have := s.updBuild > 0
-		s.mu.Unlock()
+		if st, _ := s.upd.get(); st.St != "done" && st.St != "failed" { // leave a result on screen until it is seen
+			s.upd.check()
+			if st, _ := s.upd.get(); st.St == "failed" { // a silent background check: no need to alarm anyone
+				s.upd.set(func(u *UpdState) { *u = UpdState{St: "idle"} })
+			}
+		}
+		_, next := s.upd.get()
 		// Install by itself, but never while someone is using the remote.
-		if have && beAutoUpdateOK() && time.Since(tried) > 6*time.Hour {
+		if next > 0 && beAutoUpdateOK() && time.Since(tried) > 6*time.Hour {
 			for i := 0; i < 360 && s.authedCount() > 0; i++ {
 				time.Sleep(10 * time.Second)
 			}
 			if s.authedCount() == 0 {
 				tried = time.Now()
-				log.Println("auto update:", s.RunUpdate())
+				s.upd.install()
 			}
 		}
 		time.Sleep(time.Hour)
-	}
-}
-
-func (s *Server) checkUpdate() {
-	cl := http.Client{Timeout: 15 * time.Second}
-	resp, err := cl.Get(pagesURL + "version.json?t=" + itoa(int(time.Now().Unix())))
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	var v struct {
-		Build int `json:"build"`
-	}
-	if json.NewDecoder(resp.Body).Decode(&v) == nil && v.Build > buildNumber() {
-		s.mu.Lock()
-		s.updBuild = v.Build
-		s.mu.Unlock()
 	}
 }
 
@@ -1080,5 +1079,3 @@ func buildNumber() int {
 	}
 	return n
 }
-
-func (s *Server) RunUpdate() error { return beSelfUpdate() }

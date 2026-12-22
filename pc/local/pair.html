@@ -16,8 +16,10 @@
   <div class="side-status" id="side"></div>
 </aside>
 <main>
+  <div id="gone" hidden></div>
   <section class="tab on" id="homeTab">
     <h1>الحالة</h1><p class="sub">البرنامج شغال في الخلفية — أيقونته جنب الساعة</p>
+    <div id="updHome"></div>
     <div id="warns"></div>
     <div class="card"><h2><span data-i="smartphone"></span>متصل دلوقتي</h2><div id="conns"></div></div>
     <div class="grid2" id="pairBox">
@@ -44,8 +46,7 @@
       <label class="sw"><span>اتصال من غير كود لأي موبايل على نفس الواي فاي<small>مريح في البيت. ما تشغّلوش على واي فاي الشغل أو كافيه.</small></span><input type="checkbox" id="openLan"></label>
     </div>
     <div class="card"><h2><span data-i="download"></span>التحديثات</h2>
-      <p class="mut" id="verTxt"></p>
-      <div class="row" style="margin-top:10px;gap:8px;flex-wrap:wrap"><button class="btn" id="updNow"></button><button class="btn ghost" id="updSite">صفحة التحميل</button></div>
+      <div id="updSet"></div>
     </div>
     <div class="card" id="permCard" hidden><h2><span data-i="hand"></span>التحكم مش شغال؟</h2>
       <p class="mut">لو الصلاحيات شكلها مفعّلة بس الماوس مش بيتحرك: الماك ساعات بيفضل فاكر نسخة قديمة من البرنامج. الزرار ده بيمسح الإذن القديم ويطلبه من جديد، فعّل Aswany Remote تاني لما الإعدادات تفتح، وبعدها اقفل البرنامج وافتحه.</p>

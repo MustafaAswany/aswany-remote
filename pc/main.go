@@ -22,6 +22,9 @@ func main() {
 			tray = true
 		case "--wait":
 			wait = true
+		case "--version": // the updater asks a downloaded copy who it is before trusting it
+			os.Stdout.WriteString(Version)
+			return
 		case "--selftest":
 			selftest = true
 		}
@@ -66,6 +69,9 @@ func main() {
 	}
 	if !tray && realBackend {
 		beOpenUI(s.PairURL())
+	}
+	if msg := s.upd.finished(); msg != "" {
+		go func() { time.Sleep(3 * time.Second); trayNotify("Aswany Remote", msg) }()
 	}
 	runTray(s)
 }

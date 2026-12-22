@@ -473,11 +473,22 @@ func beSingleInstance() bool {
 	return true
 }
 
-// beSelfUpdate runs the one-line installer in its own process group so it survives our exit.
-func beSelfUpdate() error {
-	c := exec.Command("/bin/sh", "-c", "curl -fsSL "+pagesURL+"install-mac.sh | /bin/sh")
+// beApplyUpdate runs the one-line installer in its own process group so it survives our exit.
+func beApplyUpdate(to int, prog func(got, size int64), step func(string)) error {
+	step("installing")
+	// The script downloads first and only then closes this copy, so coming back here means it failed.
+	// Its output goes to a file: a pipe to this copy would break when this copy is closed.
+	lg := filepath.Join(beConfigDir(), "update.log")
+	c := exec.Command("/bin/sh", "-c", `S=$(curl -fsSL "$1install-mac.sh") || exit 1; printf '%s\n' "$S" | /bin/sh`, "sh", pagesURL)
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	return c.Start()
+	if f, err := os.Create(lg); err == nil {
+		defer f.Close()
+		c.Stdout, c.Stderr = f, f
+	}
+	if err := c.Run(); err != nil {
+		return userError{"تنزيل نسخة الماك أو تثبيتها فشل. جرّب من صفحة التحميل.", err}
+	}
+	return nil
 }
 
 func beClipSeq() uint32 { return uint32(C.mac_clip_count()) }

@@ -276,27 +276,3 @@ func (s *Server) handleCmd(w http.ResponseWriter, r *http.Request) {
 	s.handle(&client{authed: true, held: map[string]bool{}, btn: map[int]bool{}}, &m)
 	fmt.Fprint(w, "ok")
 }
-
-func httpDownload(u, path string) error {
-	cl := http.Client{Timeout: 10 * time.Minute}
-	resp, err := cl.Get(u)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("http %d", resp.StatusCode)
-	}
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, resp.Body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(path)
-	}
-	return err
-}
