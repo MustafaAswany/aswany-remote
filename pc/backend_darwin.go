@@ -530,3 +530,6 @@ func stubLines(clear bool) []string { return nil }
 
 // Games read normal key events on the Mac.
 func beGameKey(name string, down bool) bool { return beKey(name, down) }
+
+// beStayAwake tells macOS someone is using the computer (as the mouse would).
+func beStayAwake() { go exec.Command("caffeinate", "-i", "-t", "40").Run() }

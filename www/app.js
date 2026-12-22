@@ -120,45 +120,94 @@ function mapKeys(k, m) {
 const keys = (k, n, m) => { k = mapKeys(k, m); send(n ? { t: 'k', k, n } : { t: 'k', k }); };
 const mc = (op, v) => send({ t: 'mc', op, v: v || 0 });
 
+let lastRx = 0; // when the PC was last heard from
 function connect(pc, opts) {
   opts = opts || {};
   st.pc = pc; st.want = true;
-  if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} }
-  let sock;
+  if (ws) { ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch (e) {} }
+  let sock, over = false;
   try { sock = new WebSocket(`ws://${pc.ip}:${pc.port || PORT}/ws`); } catch (e) { fail(); return; }
   ws = sock; sock.binaryType = 'blob';
-  const to = setTimeout(() => { if (sock.readyState !== 1) { try { sock.close(); } catch (e) {} } }, 4000);
-  sock.onmessage = ev => { if (typeof ev.data === 'string') { try { onMsg(JSON.parse(ev.data)); } catch (e) { console.error(e); } } else onFrame(ev.data); };
-  sock.onclose = () => { clearTimeout(to); if (ws !== sock) return; const was = st.on; st.on = false; clearInterval(pingT); clearInterval(devT); nativeState(); was ? lost() : fail(); };
+  // Must open AND say hello in time: a frozen PC can accept a connection and then stay silent.
+  let greeted = false;
+  const to = setTimeout(() => { if (!greeted) end(); }, 5000);
+  sock.onmessage = ev => {
+    lastRx = Date.now(); greeted = true;
+    if (typeof ev.data === 'string') { try { onMsg(JSON.parse(ev.data)); } catch (e) { console.error(e); } } else onFrame(ev.data);
+  };
+  sock.onclose = end;
   sock.onerror = () => {};
-  function fail() {
+  sock.drop = end; // used when the line went quiet: closing a dead socket can take minutes by itself
+  function end() {
+    clearTimeout(to); if (over || ws !== sock) return; over = true;
+    sock.onclose = null; sock.onmessage = null; try { sock.close(); } catch (e) {}
+    const was = st.on; st.on = false; clearInterval(pingT); clearInterval(devT); nativeState(); was ? lost() : fail();
+  }
+  async function fail() {
     if (st.on) return;
     if (opts.silent || !$('#main').classList.contains('hidden')) { lost(); return; }
-    toast('مش قادر يوصل للكمبيوتر — اتأكد إن البرنامج شغال ونفس الواي فاي');
-    showConnect();
+    // First try from the list: the saved address may be old, so look the PC up by its id once.
+    if (NATIVE && !opts.again) {
+      toast('بيدوّر على الكمبيوتر…');
+      const list = await discover();
+      if (!st.want || ws !== sock) return;
+      const f = pc.id ? list.find(p => p.id === pc.id) : list.find(p => p.ip === pc.ip);
+      if (f) { connect({ ip: f.ip, port: f.port, id: f.id }, { again: true }); return; }
+    }
+    st.want = false; showConnect(); whySheet(pc);
   }
+}
+// The line is checked every few seconds; if the PC says nothing at all it is treated as cut.
+function checkLine() {
+  if (!st.on) return;
+  if (Date.now() - lastRx > 11000 && ws && ws.drop) { ws.drop(); return; }
+  send({ t: 'ping', n: Date.now() % 1e9 });
+}
+// Why could it not connect? Compare the two networks and say it plainly.
+async function whyText(pc) {
+  let ip = '';
+  try { ip = (await nat('localIp')).ip || ''; } catch (e) {}
+  const net = x => x.split('.').slice(0, 3).join('.');
+  if (NATIVE && !ip) return 'الموبايل مش على واي فاي دلوقتي.';
+  if (ip && pc && pc.ip && !pc.ip.startsWith('100.') && net(ip) !== net(pc.ip)) return `الموبايل على شبكة (${net(ip)}.x) والكمبيوتر كان على شبكة تانية (${net(pc.ip)}.x). وصّلهم بنفس الواي فاي.`;
+  return '';
+}
+async function whySheet(pc) {
+  const why = await whyText(pc);
+  if (st.on) return;
+  sheet(`<h2>الكمبيوتر مش بيرد</h2>${why ? `<p><b>${why}</b></p>` : ''}
+    <p>1. اتأكد إن اللاب <b>صاحي</b>. لو قافل غطاه وشغال على شاشة تانية، الويندوز بينيّمه.<br>
+    2. اتأكد إن أيقونة <b>Aswany Remote</b> ظاهرة جنب الساعة. لو مش موجودة افتح البرنامج.<br>
+    3. الاتنين على <b>نفس الواي فاي</b>.</p>
+    <div class="acts"><button class="btn alt" id="wyC">تمام</button><button class="btn" id="wyR">جرّب تاني</button></div>`, el => {
+    tap($('#wyC', el), closeSheet);
+    tap($('#wyR', el), () => { closeSheet(); userLeft = false; connect({ ip: pc.ip, port: pc.port, id: pc.id }); toast('بيتصل...'); });
+  });
 }
 let reT;
 function lost() {
   if (!st.want) return;
   $('#veil').classList.remove('hidden');
   st.tries++;
+  if (st.tries === 1) $('#veilText').textContent = 'بيحاول يتصل تاني...';
+  if (st.tries === 4) whyText(st.pc).then(w => { if (!st.on) $('#veilText').textContent = w || 'الكمبيوتر مش بيرد. ممكن يكون نايم أو البرنامج مقفول. بيحاول تاني...'; });
   clearTimeout(reT);
   reT = setTimeout(async () => {
     if (!st.want) return;
-    // The PC's address may have changed: look it up again by id every few tries.
-    if (NATIVE && st.tries % 3 === 0 && st.pc && st.pc.id) {
+    // The PC's address may have changed: look it up again by id every other try.
+    if (NATIVE && st.tries % 2 === 0 && st.pc && st.pc.id) {
       const list = await discover();
+      if (!st.want || st.on) return;
       const f = list.find(p => p.id === st.pc.id);
       if (f) { st.pc.ip = f.ip; st.pc.port = f.port; }
     }
     connect(st.pc, { silent: true });
-  }, Math.min(800 + st.tries * 400, 3000));
+  }, st.tries === 1 ? 300 : Math.min(800 + st.tries * 400, 3000));
 }
 tap($('#veilBtn'), () => { userLeft = true; disconnect(); });
 function disconnect() {
   st.want = false; st.on = false; clearTimeout(reT); clearInterval(pingT); clearInterval(devT);
-  if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} ws = null; }
+  if (ws) { ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch (e) {} ws = null; }
   $('#veil').classList.add('hidden'); nativeState(); showConnect();
 }
 
@@ -204,7 +253,7 @@ function onConnected(m) {
     nat('saveTarget', { ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: p.token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
   save('last', st.hi.id);
   $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title);
-  clearInterval(pingT); pingT = setInterval(() => send({ t: 'ping', n: Date.now() % 1e9 }), 2500);
+  clearInterval(pingT); lastRx = Date.now(); pingT = setInterval(checkLine, 2500);
   nativeState(); st.qk = '';
   send({ t: 'sync', on: !!S.clipSync }); setTimeout(pushPhoneClip, 400); processShared();
   loadChat(); send({ t: 'chatlist', seq: chatSeq() });
@@ -319,6 +368,7 @@ tap($('#qrBtn'), scanQR); tap($('#qrClose'), stopQR);
 let foundList = [], userLeft = false;
 async function discover() {
   let list = [];
+  await nat('useWifi').catch(() => {});
   try { const r = await nat('discover', { port: PORT, timeout: 1100 }); list = (r.list || []).filter(p => p.app === 'aswany-remote'); } catch (e) {}
   if (!list.length && NATIVE) list = await httpScan();
   return list;
@@ -1432,6 +1482,13 @@ window.addEventListener('resize', () => { if (curPage === 'screen' && vw.iw) set
     n = 0;
   }, { passive: false });
 })();
+// Back from the background: the line may have died while the phone slept, so ask and give it 2.5 s.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !st.on || !ws) return;
+  const sock = ws, t = Date.now(); lastRx = t;
+  send({ t: 'ping', n: t % 1e9 });
+  setTimeout(() => { if (ws === sock && st.on && lastRx === t) sock.drop(); }, 2500);
+});
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { requestShot(); setTimeout(pushPhoneClip, 500); if (st.want && !st.on && ws && ws.readyState > 1) lost(); } });
 
 /* ---------- sharing chat ---------- */

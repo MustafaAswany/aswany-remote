@@ -4,7 +4,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -33,9 +32,6 @@ func main() {
 	}
 	dir := beConfigDir()
 	os.MkdirAll(dir, 0o700)
-	if f, err := os.OpenFile(filepath.Join(dir, "log.txt"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err == nil {
-		log.SetOutput(f)
-	}
 	ok := beSingleInstance()
 	for i := 0; !ok && wait && i < 40; i++ { // just updated: the old copy is still closing
 		time.Sleep(250 * time.Millisecond)
@@ -51,11 +47,12 @@ func main() {
 		}
 		return
 	}
+	openLog(dir)
 	s := NewServer()
 	if err := s.Start(); err != nil {
 		log.Fatal(err)
 	}
-	log.Println("listening on", s.port)
+	log.Println("started, version", Version, "listening on", s.port, localIPs())
 	if beAutostartGet() {
 		beAutostartSet(true) // keep the startup entry pointing at this copy
 	}

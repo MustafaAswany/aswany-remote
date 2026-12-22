@@ -99,6 +99,33 @@ public class NativePlugin extends Plugin {
         }).start();
     }
 
+    // When the Wi-Fi has no internet, Android quietly sends apps through mobile data, and then the
+    // PC next door cannot be reached. Tie the app to the Wi-Fi in that case only (never over a VPN).
+    @PluginMethod
+    public void useWifi(PluginCall call) {
+        boolean bound = false;
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            cm.bindProcessToNetwork(null);
+            android.net.NetworkCapabilities act = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            boolean fine = act != null && (act.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                || act.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)
+                || act.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+            if (!fine) {
+                for (android.net.Network n : cm.getAllNetworks()) {
+                    android.net.NetworkCapabilities c = cm.getNetworkCapabilities(n);
+                    if (c != null && c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                        bound = cm.bindProcessToNetwork(n);
+                        break;
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        JSObject r = new JSObject();
+        r.put("bound", bound);
+        call.resolve(r);
+    }
+
     @PluginMethod
     public void localIp(PluginCall call) {
         String ip = "";

@@ -153,10 +153,13 @@ func (w *wsConn) Write(op byte, p []byte) error {
 		hdr = append(hdr, b[:]...)
 	}
 	w.c.SetWriteDeadline(time.Now().Add(10 * time.Second))
-	if _, err := w.c.Write(hdr); err != nil {
-		return err
+	_, err := w.c.Write(hdr)
+	if err == nil {
+		_, err = w.c.Write(p)
 	}
-	_, err := w.c.Write(p)
+	if err != nil {
+		w.c.Close() // half a message went out: nothing sent after it would make sense
+	}
 	return err
 }
 

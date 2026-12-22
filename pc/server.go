@@ -81,6 +81,17 @@ func (c *client) send(v any) {
 	c.ws.Write(opText, b)
 }
 
+// kick must run outside the server lock: writing to a phone that vanished can take seconds.
+func (c *client) kick(forget bool) {
+	m := map[string]any{"t": "kicked"}
+	if forget {
+		m["forget"] = true
+	}
+	c.send(m)
+	time.Sleep(150 * time.Millisecond)
+	c.ws.Close()
+}
+
 type Server struct {
 	mu        sync.Mutex
 	cfg       Config
@@ -142,7 +153,7 @@ func NewServer() *Server {
 // save must be called with mu held or before serving.
 func (s *Server) save() {
 	b, _ := json.MarshalIndent(s.cfg, "", " ")
-	os.WriteFile(s.cfgPath, b, 0o600)
+	writeFileSafe(s.cfgPath, b)
 }
 
 func localIPs() []string {
@@ -243,12 +254,41 @@ func (s *Server) Start() error {
 	if err != nil {
 		return err
 	}
-	go s.udpResponder()
-	go s.watchActive()
-	go s.clipLoop()
-	go s.updateLoop()
-	go http.Serve(ln, mux)
+	go forever("discovery", s.udpResponder)
+	go forever("active window", s.watchActive)
+	go forever("clipboard", s.clipLoop)
+	go forever("updates", s.updateLoop)
+	go forever("stay awake", s.awakeLoop)
+	go s.serve(ln, mux)
 	return nil
+}
+
+// serve answers phones for as long as the program runs. If the listener ever dies
+// (network stack reset after sleep), it is opened again on the same port.
+func (s *Server) serve(ln net.Listener, h http.Handler) {
+	for {
+		err := http.Serve(ln, h)
+		log.Println("server stopped:", err)
+		ln.Close()
+		for {
+			time.Sleep(time.Second)
+			if ln, err = net.Listen("tcp4", fmt.Sprintf(":%d", s.port)); err == nil {
+				log.Println("listening again on", s.port)
+				break
+			}
+		}
+	}
+}
+
+// awakeLoop stops the PC from going to sleep by itself while a phone is connected.
+// (Closing the lid still follows the Windows setting.)
+func (s *Server) awakeLoop() {
+	for {
+		if s.authedCount() > 0 {
+			beStayAwake()
+		}
+		time.Sleep(30 * time.Second)
+	}
 }
 
 func (s *Server) localOnly(h http.Handler) http.Handler {
@@ -292,8 +332,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/kick":
 		for c := range s.clients {
 			if c.authed && (c.devID == q.Get("id") || q.Get("id") == "*") {
-				c.send(map[string]any{"t": "kicked"})
-				go func(c *client) { time.Sleep(150 * time.Millisecond); c.ws.Close() }(c)
+				go c.kick(false)
 			}
 		}
 	case "/api/revoke":
@@ -301,8 +340,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		s.save()
 		for c := range s.clients {
 			if c.devID == q.Get("id") {
-				c.send(map[string]any{"t": "kicked", "forget": true})
-				go func(c *client) { time.Sleep(150 * time.Millisecond); c.ws.Close() }(c)
+				go c.kick(true)
 			}
 		}
 	case "/api/rename":
@@ -389,12 +427,22 @@ func (s *Server) udpResponder() {
 		log.Println("udp:", err)
 		return
 	}
-	buf := make([]byte, 256)
+	defer pc.Close()
+	buf := make([]byte, 2048)
+	bad := 0
 	for {
 		n, addr, err := pc.ReadFrom(buf)
 		if err != nil {
-			return
+			// Windows reports oversized or refused packets as errors here; they are harmless.
+			// If it keeps failing (network went away), return: the socket is opened again.
+			if bad++; bad > 20 {
+				log.Println("udp:", err)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+			continue
 		}
+		bad = 0
 		if string(buf[:n]) != "ASWANY_REMOTE?" {
 			continue
 		}
@@ -411,8 +459,7 @@ func (s *Server) kickAll() {
 	defer s.mu.Unlock()
 	for c := range s.clients {
 		if c.authed {
-			c.send(map[string]any{"t": "kicked"})
-			go func(c *client) { time.Sleep(150 * time.Millisecond); c.ws.Close() }(c)
+			go c.kick(false)
 		}
 	}
 }
@@ -556,6 +603,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	for {
 		op, data, err := ws.Read()
 		if err != nil {
+			if c.authed {
+				log.Printf("phone %q disconnected after %ds: %v", c.name, time.Now().Unix()-c.since, err)
+			}
 			return
 		}
 		if op != opText {
@@ -569,7 +619,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			s.preAuth(c, &m, nonce)
 			continue
 		}
-		s.handle(c, &m)
+		func() {
+			defer guard("message " + m.T)
+			s.handle(c, &m)
+		}()
 	}
 }
 
@@ -578,6 +631,7 @@ func (s *Server) welcome(c *client) {
 	c.sid = randHex(16)
 	c.since = time.Now().Unix()
 	c.batt = -1
+	log.Printf("phone %q connected from %s", c.name, c.remote)
 	exe, title := beActive()
 	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs()})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
@@ -881,6 +935,7 @@ func (s *Server) handle(c *client, m *msg) {
 		c.send(map[string]any{"t": "stats", "v": beStats()})
 	case "shot":
 		go func() {
+			defer guard("screen capture")
 			jpg, info, err := beShot(m.W, m.Q, m.Mon)
 			if err != nil {
 				c.send(map[string]any{"t": "shot", "err": err.Error()})

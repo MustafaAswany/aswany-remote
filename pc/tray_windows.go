@@ -4,10 +4,12 @@ package main
 
 import (
 	_ "embed"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -243,7 +245,12 @@ func runTray(s *Server) {
 	var m winMsg
 	for {
 		r, _, _ := pGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-		if int32(r) <= 0 {
+		if int32(r) < 0 { // a failed call, not a request to quit
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
+		if r == 0 {
+			log.Println("tray: quit message")
 			return
 		}
 		pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))

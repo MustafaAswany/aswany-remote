@@ -156,11 +156,25 @@ func curMonitor() rect {
 var lastMon rect
 var lastMonMu sync.Mutex
 
+func monitorExists(m rect) bool {
+	for _, r := range monitorList() {
+		if r == m {
+			return true
+		}
+	}
+	return false
+}
+
+// beStayAwake resets the idle timer that would put the PC to sleep.
+func beStayAwake() {
+	kernel32.NewProc("SetThreadExecutionState").Call(0x00000001) // ES_SYSTEM_REQUIRED
+}
+
 func beMoveAbs(nx, ny float64) {
 	lastMonMu.Lock()
 	m := lastMon
 	lastMonMu.Unlock()
-	if m.r <= m.l {
+	if !monitorExists(m) { // nothing captured yet, or that screen was unplugged
 		m = curMonitor()
 	}
 	x := int32(float64(m.l) + nx*float64(m.r-m.l))
@@ -384,6 +398,9 @@ func beShot(maxW, q, mon int) ([]byte, ShotInfo, error) {
 	lastMon = m
 	lastMonMu.Unlock()
 	sw, sh := int(m.r-m.l), int(m.b-m.t)
+	if sw < 16 || sh < 16 { // the screens are being switched right now
+		return nil, info, errors.New("screen is changing")
+	}
 	if maxW < 160 {
 		maxW = 160
 	}

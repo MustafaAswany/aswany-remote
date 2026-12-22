@@ -229,3 +229,5 @@ func padInstall() error {
 	return nil
 }
 func padLibCheck() error { return nil }
+
+func beStayAwake() {}

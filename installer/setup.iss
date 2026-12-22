@@ -41,6 +41,7 @@ Name: "{autodesktop}\Aswany Remote"; Filename: "{app}\AswanyRemote.exe"
 [Run]
 ; Let phones on the local network reach the program (no Windows Firewall pop-up).
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""Aswany Remote"""; Flags: runhidden
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=all program=""{app}\AswanyRemote.exe"""; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""Aswany Remote"" dir=in action=allow program=""{app}\AswanyRemote.exe"" enable=yes profile=any"; Flags: runhidden
 Filename: "{app}\AswanyRemote.exe"; Description: "Start Aswany Remote"; Flags: nowait postinstall skipifsilent runasoriginaluser
 Filename: "{app}\AswanyRemote.exe"; Parameters: "--tray"; Flags: nowait runasoriginaluser; Check: WizardSilent
