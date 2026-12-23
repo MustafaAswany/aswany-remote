@@ -193,6 +193,19 @@ func localIPs() []string {
 	return append(out, rest...)
 }
 
+// outsideIP is this computer's Tailscale address (100.64.0.0/10), or "". The phone keeps it next to
+// the home address, so it can still find the computer from another network.
+func outsideIP() string { return pickOutside(localIPs()) }
+
+func pickOutside(ips []string) string {
+	for _, s := range ips {
+		if ip := net.ParseIP(s).To4(); ip != nil && ip[0] == 100 && ip[1]&0xc0 == 64 {
+			return s
+		}
+	}
+	return ""
+}
+
 func isLocalReq(r *http.Request) bool {
 	host, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ip := net.ParseIP(host)
@@ -665,7 +678,7 @@ func (s *Server) welcome(c *client) {
 	c.batt = -1
 	log.Printf("phone %q connected from %s", c.name, c.remote)
 	exe, title := beActive()
-	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "ch": true})
+	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "wan": outsideIP(), "ch": true})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
 	s.ensureMedia()
 	h := s.media

@@ -143,6 +143,9 @@ public class Cmd {
             p.edit().putString("ip", found).apply();
             return tryOnce(found, port, id, token, json);
         }
+        // Not on this network: try the address that works from outside (Tailscale).
+        String wan = p.getString("wan", "");
+        if (!wan.isEmpty() && !wan.equals(ip)) return tryOnce(wan, port, id, token, json);
         return false;
     }
 

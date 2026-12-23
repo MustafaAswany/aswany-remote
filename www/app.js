@@ -76,6 +76,9 @@ const st = { on: false, hi: null, pc: null, sid: '', exe: '', title: '', want: f
 let pingT, devT;
 const send = o => { if (ws && ws.readyState === 1 && st.on) ws.send(JSON.stringify(o)); };
 const raw = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+// Tailscale hands out 100.64.0.0/10. That address works from any network, the home one only at home,
+// so each computer is remembered with both.
+const isWan = ip => { const m = /^100\.(\d+)\./.exec(ip || ''); return !!m && m[1] >= 64 && m[1] <= 127; };
 const base = () => `http://${st.pc.ip}:${st.pc.port || PORT}`;
 const isMac = () => st.os === 'darwin';
 // Windows combo -> the Mac combo that does the same thing.
@@ -144,12 +147,13 @@ async function whyText(pc) {
   return '';
 }
 async function whySheet(pc) {
-  const why = await whyText(pc);
+  const far = pc && pc.id && pcs[pc.id] && pcs[pc.id].wan;
+  const why = far ? '' : await whyText(pc);
   if (st.on) return;
   sheet(`<h2>الكمبيوتر مش بيرد</h2>${why ? `<p><b>${why}</b></p>` : ''}
     <p>1. اتأكد إن اللاب <b>صاحي</b>. لو قافل غطاه وشغال على شاشة تانية، الويندوز بينيّمه.<br>
     2. اتأكد إن أيقونة <b>Aswany Remote</b> ظاهرة جنب الساعة. لو مش موجودة افتح البرنامج.<br>
-    3. الاتنين على <b>نفس الواي فاي</b>.</p>
+    3. ${far ? 'لو إنت <b>برّه البيت</b>، افتح <b>Tailscale</b> على الموبايل واتأكد إنه Connected.' : 'الاتنين على <b>نفس الواي فاي</b>.'}</p>
     <div class="acts"><button class="btn alt" id="wyC">تمام</button><button class="btn" id="wyR">جرّب تاني</button></div>`, el => {
     tap($('#wyC', el), closeSheet);
     tap($('#wyR', el), () => { closeSheet(); userLeft = false; connect({ ip: pc.ip, port: pc.port, id: pc.id }); toast('بيتصل...'); });
@@ -220,8 +224,8 @@ function onMsg(m) {
 function onConnected(m) {
   st.on = true; st.sid = m.sid; st.tries = 0; st.real = m.real; st.os = m.os || 'windows';
   const p = pcs[st.hi.id];
-  if (p) { Object.assign(p, { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, macs: m.macs || p.macs || [] }); save('pcs', pcs);
-    nat('saveTarget', { ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: p.token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
+  if (p) { Object.assign(p, { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, macs: m.macs || p.macs || [], wan: m.wan || (isWan(st.pc.ip) ? st.pc.ip : p.wan) || '' }); save('pcs', pcs);
+    nat('saveTarget', { wan: p.wan, ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: p.token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
   save('last', st.hi.id);
   $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title);
   clearInterval(pingT); lastRx = Date.now(); pingT = setInterval(checkLine, 2500);
@@ -340,16 +344,30 @@ let foundList = [], userLeft = false;
 async function discover() {
   let list = [];
   await nat('useWifi').catch(() => {});
+  const far = NATIVE ? askWan() : null; // runs while the Wi-Fi is being searched
   try { const r = await nat('discover', { port: PORT, timeout: 1100 }); list = (r.list || []).filter(p => p.app === 'aswany-remote'); } catch (e) {}
+  // Only wait for the outside addresses if a paired computer was not seen on this network.
+  if (far && Object.entries(pcs).some(([id, p]) => p.token && wanOf(p) && !list.some(f => f.id === id))) {
+    for (const f of await far) if (!list.some(x => x.id === f.id)) list.push(f);
+  }
   if (!list.length && NATIVE) list = await httpScan();
   return list;
+}
+const wanOf = p => p.wan || (isWan(p.ip) ? p.ip : ''); // computers saved before "wan" existed
+async function askWan() {
+  const out = [];
+  await Promise.all(Object.entries(pcs).filter(([, p]) => p.token && wanOf(p)).map(([id, p]) => {
+    const ip = wanOf(p), port = p.port || PORT, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 3500);
+    return fetch(`http://${ip}:${port}/ping`, { signal: ctl.signal }).then(r => r.json()).then(j => { if (j.app === 'aswany-remote' && j.id === id) out.push(Object.assign(j, { ip })); }).catch(() => {}).finally(() => clearTimeout(t));
+  }));
+  return out;
 }
 async function httpScan() {
   // Fallback for routers that drop broadcast packets: knock on every address of the phone's /24.
   let ip = '';
   try { ip = (await nat('localIp')).ip || ''; } catch (e) {}
   const bases = new Set(); if (/^\d+\.\d+\.\d+\.\d+$/.test(ip)) bases.add(ip.split('.').slice(0, 3).join('.'));
-  Object.values(pcs).forEach(p => p.ip && bases.add(p.ip.split('.').slice(0, 3).join('.')));
+  Object.values(pcs).forEach(p => p.ip && !isWan(p.ip) && bases.add(p.ip.split('.').slice(0, 3).join('.')));
   const out = [];
   for (const b of bases) {
     await Promise.all(Array.from({ length: 254 }, (_, i) => {
@@ -374,7 +392,7 @@ function renderPcs() {
   const saved = Object.entries(pcs).filter(([id, p]) => !ids.has(id) && p.token).map(([id, p]) => ({ id, name: p.name, ip: p.ip, port: p.port, off: true }));
   const all = foundList.concat(saved);
   $('#scanLabel').textContent = foundList.length ? 'الكمبيوترات اللي لقاها' : 'مفيش كمبيوتر ظاهر دلوقتي';
-  $('#pcList').innerHTML = all.length ? all.map((p, i) => `<button class="pc" data-i="${i}"><span class="pcic">${ic('laptop')}</span><span><b>${esc(p.name)}</b><small>${esc(p.ip)}${p.off ? ' · محفوظ' : pcs[p.id] && pcs[p.id].token ? ' · مربوط' : ''}</small></span><span class="go">${ic('chevron-left')}</span></button>`).join('')
+  $('#pcList').innerHTML = all.length ? all.map((p, i) => `<button class="pc" data-i="${i}"><span class="pcic">${ic('laptop')}</span><span><b>${esc(p.name)}</b><small>${esc(p.ip)}${isWan(p.ip) && !p.off ? ' · من برّه' : ''}${p.off ? ' · محفوظ' : pcs[p.id] && pcs[p.id].token ? ' · مربوط' : ''}</small></span><span class="go">${ic('chevron-left')}</span></button>`).join('')
     : `<div class="empty">اتأكد إن برنامج Aswany Remote شغال على الكمبيوتر، وإن الموبايل على نفس الواي فاي.</div>`;
   $$('#pcList .pc').forEach(b => tap(b, () => { const p = all[+b.dataset.i]; userLeft = false; connect({ ip: p.ip, port: p.port || PORT, id: p.id }); toast('بيتصل...'); }));
   const wl = NATIVE ? saved.filter(p => pcs[p.id].macs && pcs[p.id].macs.length) : [];
@@ -384,8 +402,8 @@ function renderPcs() {
 }
 function outsideHelp() {
   sheet(`<h2>التحكم من برّه البيت</h2><p>التطبيق بيتصل بالكمبيوتر مباشرة، فعشان يوصله من شبكة تانية محتاج «شبكة خاصة» بين الجهازين. أسهل طريقة مجانية:</p>
-    <p>1. نزّل <b>Tailscale</b> على الكمبيوتر وعلى الموبايل وسجّل بنفس الحساب.<br>2. من Tailscale على الكمبيوتر انسخ عنوانه (بيبدأ بـ 100).<br>3. اكتب العنوان ده في خانة الـ IP ودوس اتصل.</p>
-    <p>الاتصال ساعتها بيبقى مشفّر. أول مرة هيطلب كود الربط عادي.</p><div class="acts"><button class="btn alt" id="ohC">تمام</button><button class="btn" id="ohO">موقع Tailscale</button></div>`, el => { tap($('#ohC', el), closeSheet); tap($('#ohO', el), () => openUrl('https://tailscale.com/download')); });
+    <p>1. نزّل <b>Tailscale</b> على الكمبيوتر وعلى الموبايل وسجّل بنفس الحساب.<br>2. اتصل بالكمبيوتر مرة واحدة من البيت، والتطبيق هيحفظ عنوانه البرّاني لوحده.<br>3. وإنت برّه افتح Tailscale على الموبايل وبعدها التطبيق، وهيتصل لوحده.</p>
+    <p>لو عايز تكتبه بإيدك: هتلاقيه في Tailscale على الكمبيوتر (بيبدأ بـ 100). الكمبيوتر لازم يكون شغال وصاحي.</p><div class="acts"><button class="btn alt" id="ohC">تمام</button><button class="btn" id="ohO">موقع Tailscale</button></div>`, el => { tap($('#ohC', el), closeSheet); tap($('#ohO', el), () => openUrl('https://tailscale.com/download')); });
 }
 tap($('#rescan'), scan);
 $('#manual').addEventListener('submit', e => {

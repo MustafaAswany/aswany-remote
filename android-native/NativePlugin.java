@@ -397,6 +397,7 @@ public class NativePlugin extends Plugin {
     public void saveTarget(PluginCall call) {
         getContext().getSharedPreferences(Cmd.PREFS, Context.MODE_PRIVATE).edit()
             .putString("ip", call.getString("ip", ""))
+            .putString("wan", call.getString("wan", ""))
             .putInt("port", call.getInt("port", 8765))
             .putString("id", call.getString("id", ""))
             .putString("token", call.getString("token", ""))
