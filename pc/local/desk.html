@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Aswany Remote — تحكم</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="desk.css">
+</head>
+<body>
+<header id="bar">
+  <span class="dot" id="dot"></span><span class="who"><b id="pc"></b><small id="net" dir="ltr"></small></span>
+  <span class="sp"></span>
+  <button id="bMon" hidden></button>
+  <span class="drop2"><button id="bKeys"></button><span class="menu" id="mKeys" hidden></span></span>
+  <button id="bQ"></button>
+  <button id="bFull"></button>
+  <button id="bOff"></button>
+</header>
+<main id="stage"><canvas id="pic"></canvas></main>
+<div id="cover"></div>
+<div id="tip" hidden></div>
+<script src="icons.js"></script>
+<script src="/hmac.js"></script>
+<script src="desk.js"></script>
+</body>
+</html>

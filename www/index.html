@@ -61,9 +61,10 @@
 
 <!-- ============ pages ============ -->
 <section id="pg-screen" class="page hidden">
-  <header class="phead"><button class="ib back" data-back></button><b>شاشة الكمبيوتر</b><span class="sp"></span><button class="chip" id="vMon"></button><button class="ib" id="vQ"></button></header>
-  <div id="view"><img id="viewImg" alt=""><div id="viewCur" class="hidden"></div><div class="viewmsg" id="viewMsg">بيجيب شاشة الكمبيوتر...</div><div class="live" id="vLive"><i></i><span></span></div></div>
-  <div class="vtools"><button class="tool" id="vKb"></button><button class="tool" id="vFit"></button><button class="tool" id="vShot"></button></div>
+  <header class="phead"><button class="ib back" data-back></button><b>شاشة الكمبيوتر</b><span class="sp"></span><button class="chip" id="vMon"></button><button class="ib" id="vQ" aria-label="الجودة"></button></header>
+  <div id="view"><img id="viewImg" alt=""><div id="viewCur" class="hidden"></div><div class="viewmsg" id="viewMsg">بيجيب شاشة الكمبيوتر...</div><div class="live" id="vLive"><i></i><b>LIVE ·</b><span></span></div></div>
+  <div class="vtools"><button class="tool" id="vKb"></button><button class="tool" id="vWide"></button><button class="tool" id="vFit"></button><button class="tool" id="vShot"></button></div>
+  <button id="vPeek" aria-label="أظهر الأزرار"></button>
   <p class="vhint">لمسة = كليك · لمستين = دبل كليك · ضغطة طويلة = كليك يمين · صباعين = تكبير</p>
 </section>
 
@@ -104,6 +105,7 @@
 
 <script src="version.js"></script>
 <script src="icons.js"></script>
+<script src="hmac.js"></script>
 <script src="jsqr.js"></script>
 <script src="decks.js"></script>
 <script src="app.js"></script>

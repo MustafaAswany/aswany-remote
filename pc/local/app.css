@@ -100,3 +100,8 @@ a.lnk{color:var(--red3)}
 #gone[hidden]{display:none}
 .gbox{text-align:center;max-width:380px;padding:30px;display:flex;flex-direction:column;align-items:center;gap:12px}
 .gbox>b{font-size:20px}.gbox p{color:var(--mut);line-height:1.7}.gbox>.ic{width:44px;height:44px;color:var(--red2)}.gbox .spin{width:40px;height:40px}
+
+/* controlling another computer */
+.card h2 .sp{flex:1}.card h2 .btn{font-size:13px;padding:7px 12px}
+.peer b small{display:block;font-weight:400;text-align:right}
+.btn:disabled{opacity:.5;cursor:default}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image/jpeg"
+	"runtime"
 	"time"
 )
 
@@ -41,6 +42,12 @@ func runSelfTest() int {
 
 	check("key tap", beKey("shift", true) && beKey("shift", false), "")
 	check("unknown key", !beKey("nope", true), "")
+	if up := beCharDown('v'); up != nil {
+		up()
+		check("typed character", true, "pressed as a real key")
+	} else {
+		check("typed character", runtime.GOOS != "windows", "typed as text")
+	}
 	exe, title := beActive()
 	check("active window", true, exe+" | "+title)
 	wins := beWindows()

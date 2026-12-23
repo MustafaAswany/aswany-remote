@@ -338,6 +338,18 @@ func beOpenUI(u string) {
 	C.free(unsafe.Pointer(cs))
 }
 
+func beOpenControl(u, title string) {
+	cu, ct := C.CString(u), C.CString(title)
+	C.mac_control_open(cu, ct)
+	C.free(unsafe.Pointer(cu))
+	C.free(unsafe.Pointer(ct))
+}
+
+func beCharDown(r rune) func() {
+	beText(string(r))
+	return nil
+}
+
 func beApps() []AppLink {
 	home, _ := os.UserHomeDir()
 	roots := []string{"/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities", filepath.Join(home, "Applications")}

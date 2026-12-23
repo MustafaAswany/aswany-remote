@@ -30,6 +30,8 @@ var (
 
 	pSendInput           = user32.NewProc("SendInput")
 	pMapVirtualKey       = user32.NewProc("MapVirtualKeyW")
+	pVkKeyScanEx         = user32.NewProc("VkKeyScanExW")
+	pGetKeyboardLayout   = user32.NewProc("GetKeyboardLayout")
 	pGetCursorPos        = user32.NewProc("GetCursorPos")
 	pSetCursorPos        = user32.NewProc("SetCursorPos")
 	pMonitorFromPoint    = user32.NewProc("MonitorFromPoint")
@@ -251,6 +253,39 @@ func beGameKey(name string, down bool) bool {
 	}
 	pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
 	return true
+}
+
+// beCharDown presses the key that types r in the window in front, whatever keyboard language it
+// uses, and returns how to let go of it. Shortcuts like V or a held space need a real key; a
+// character that language does not have is typed as text.
+func beCharDown(r rune) func() {
+	h, _, _ := pGetForegroundWindow.Call()
+	tid, _, _ := pGetWindowThreadPID.Call(h, 0)
+	hkl, _, _ := pGetKeyboardLayout.Call(tid)
+	k := int16(-1)
+	if r <= 0xFFFF {
+		v, _, _ := pVkKeyScanEx.Call(uintptr(r), hkl)
+		k = int16(v)
+	}
+	if k == -1 || k>>8&^1 != 0 { // not on this keyboard, or needs Ctrl+Alt
+		beText(string(r))
+		return nil
+	}
+	press := func(vk uint16, flags uint32) {
+		scan, _, _ := pMapVirtualKey.Call(uintptr(vk), 0)
+		in := keyInput{typ: 1, vk: vk, scan: uint16(scan), flags: flags}
+		pSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+	}
+	vk := uint16(k & 0xFF)
+	if k>>8&1 != 0 { // a capital or a symbol: typed at once, so Shift never stays down
+		press(0x10, 0)
+		press(vk, 0)
+		press(vk, 2)
+		press(0x10, 2)
+		return nil
+	}
+	press(vk, 0)
+	return func() { press(vk, 2) }
 }
 
 func beText(s string) {
@@ -592,6 +627,13 @@ func beOpenUI(u string) {
 		pSetForegroundWindow.Call(h)
 		return
 	}
+	edgeWindow(u, "1120,860")
+}
+
+// beOpenControl opens another computer's screen in a window of its own.
+func beOpenControl(u, _ string) { edgeWindow(u, "1440,940") }
+
+func edgeWindow(u, size string) {
 	var edge string
 	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles"), os.Getenv("LOCALAPPDATA")} {
 		p := filepath.Join(base, `Microsoft\Edge\Application\msedge.exe`)
@@ -607,7 +649,7 @@ func beOpenUI(u string) {
 		return
 	}
 	prof := filepath.Join(beConfigDir(), "ui")
-	err := exec.Command(edge, "--app="+u, "--user-data-dir="+prof, "--window-size=1120,860",
+	err := exec.Command(edge, "--app="+u, "--user-data-dir="+prof, "--window-size="+size,
 		"--no-first-run", "--no-default-browser-check", "--disable-features=Translate").Start()
 	if err != nil {
 		beOpen(u)

@@ -528,8 +528,49 @@ public class NativePlugin extends Plugin {
                     o = rot == android.view.Surface.ROTATION_270
                         ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
                         : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+                } else if ("wide".equals(mode)) { // sideways, whichever side is up
+                    o = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
                 }
                 getActivity().setRequestedOrientation(o);
+                call.resolve();
+            }
+        });
+    }
+
+    // Hides Android's bars and uses the strip beside the camera, so the PC's picture gets the whole phone.
+    // A swipe from the edge still shows the bars for a moment.
+    @PluginMethod
+    @SuppressWarnings("deprecation")
+    public void immersive(final PluginCall call) {
+        final boolean on = call.getBoolean("on", false);
+        getActivity().runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    android.view.Window w = getActivity().getWindow();
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        WindowManager.LayoutParams lp = w.getAttributes();
+                        lp.layoutInDisplayCutoutMode = on
+                            ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                            : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+                        w.setAttributes(lp);
+                    }
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        android.view.WindowInsetsController c = w.getDecorView().getWindowInsetsController();
+                        if (c != null) {
+                            if (on) {
+                                c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                                c.hide(android.view.WindowInsets.Type.systemBars());
+                            } else {
+                                c.show(android.view.WindowInsets.Type.systemBars());
+                            }
+                        }
+                    } else {
+                        w.getDecorView().setSystemUiVisibility(on
+                            ? android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | android.view.View.SYSTEM_UI_FLAG_FULLSCREEN | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            : 0);
+                    }
+                } catch (Exception ignored) {}
                 call.resolve();
             }
         });

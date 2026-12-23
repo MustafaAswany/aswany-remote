@@ -68,36 +68,7 @@ const openUrl = u => nat('openUrl', { url: u }).catch(() => window.open(u, '_bla
 const copyText = t => nat('clipboardWrite', { text: t }).catch(() => navigator.clipboard.writeText(t)).then(() => toast('اتنسخ'), () => toast('معرفش ينسخ'));
 
 
-/* ---------- SHA-256 / HMAC (plain JS: the PC-served page is not a secure context, so no WebCrypto) ---------- */
-const K256 = [], H256 = [];
-(function () { let n = 2, i = 0; const p = x => { for (let d = 2; d * d <= x; d++) if (x % d === 0) return false; return true; };
-  while (i < 64) { if (p(n)) { if (i < 8) H256[i] = (Math.pow(n, .5) % 1 * 4294967296) | 0; K256[i++] = (Math.pow(n, 1 / 3) % 1 * 4294967296) | 0; } n++; } })();
-function sha256(msg) {
-  const l = msg.length, n = ((l + 9 + 63) >> 6) << 6, b = new Uint8Array(n); b.set(msg); b[l] = 0x80;
-  const dv = new DataView(b.buffer); dv.setUint32(n - 4, l * 8); dv.setUint32(n - 8, Math.floor(l / 536870912));
-  const h = H256.slice(), w = new Int32Array(64), r = (x, s) => (x >>> s) | (x << (32 - s));
-  for (let o = 0; o < n; o += 64) {
-    for (let i = 0; i < 16; i++) w[i] = dv.getInt32(o + i * 4);
-    for (let i = 16; i < 64; i++) { const a = w[i - 15], c = w[i - 2]; w[i] = (w[i - 16] + (r(a, 7) ^ r(a, 18) ^ (a >>> 3)) + w[i - 7] + (r(c, 17) ^ r(c, 19) ^ (c >>> 10))) | 0; }
-    let [a, bb, c, d, e, f, g, hh] = h;
-    for (let i = 0; i < 64; i++) {
-      const t1 = (hh + (r(e, 6) ^ r(e, 11) ^ r(e, 25)) + ((e & f) ^ (~e & g)) + K256[i] + w[i]) | 0;
-      const t2 = ((r(a, 2) ^ r(a, 13) ^ r(a, 22)) + ((a & bb) ^ (a & c) ^ (bb & c))) | 0;
-      hh = g; g = f; f = e; e = (d + t1) | 0; d = c; c = bb; bb = a; a = (t1 + t2) | 0;
-    }
-    h[0] = (h[0] + a) | 0; h[1] = (h[1] + bb) | 0; h[2] = (h[2] + c) | 0; h[3] = (h[3] + d) | 0; h[4] = (h[4] + e) | 0; h[5] = (h[5] + f) | 0; h[6] = (h[6] + g) | 0; h[7] = (h[7] + hh) | 0;
-  }
-  const out = new Uint8Array(32), odv = new DataView(out.buffer); h.forEach((v, i) => odv.setInt32(i * 4, v)); return out;
-}
-function hmacHex(key, msg) {
-  const te = new TextEncoder(); let k = te.encode(key); if (k.length > 64) k = sha256(k);
-  const ip = new Uint8Array(64), op = new Uint8Array(64); ip.fill(0x36); op.fill(0x5c);
-  k.forEach((v, i) => { ip[i] ^= v; op[i] ^= v; });
-  const m = te.encode(msg), a = new Uint8Array(64 + m.length); a.set(ip); a.set(m, 64);
-  const inner = sha256(a), b = new Uint8Array(96); b.set(op); b.set(inner, 64);
-  return [...sha256(b)].map(v => v.toString(16).padStart(2, '0')).join('');
-}
-window.__hmacHex = hmacHex; // used by the automated tests
+const hmacHex = window.hmacHex; // hmac.js
 
 /* ---------- connection ---------- */
 let ws = null;
@@ -1033,10 +1004,12 @@ function placeKbar() {
   $('#kbar').style.bottom = off + 'px';
   const pad = kbOpen ? off + $('#kbar').offsetHeight : 0;
   ['#main', '#pg-screen'].forEach(s => { $(s).style.paddingBottom = pad ? pad + 'px' : ''; });
+  $('#pg-screen').style.setProperty('--vkb', pad + 'px');
+  if (curPage === 'screen') refit();
 }
 if (window.visualViewport) { visualViewport.addEventListener('resize', placeKbar); visualViewport.addEventListener('scroll', placeKbar); }
 function openKb() { if (curPanel) closePanel(); kbOpen = true; typed = ''; $('#kbar').classList.remove('hidden'); $('#dock').classList.add('hidden'); drawKbar(); kb.style.pointerEvents = 'auto'; resetKb(); kb.focus(); setTimeout(placeKbar, 350); }
-function closeKb() { if (!kbOpen) return; kbOpen = false; kb.blur(); kb.style.pointerEvents = 'none'; $('#kbar').classList.add('hidden'); $('#dock').classList.remove('hidden'); mods = {}; ['#main', '#pg-screen'].forEach(s => { $(s).style.paddingBottom = ''; }); }
+function closeKb() { if (!kbOpen) return; kbOpen = false; kb.blur(); kb.style.pointerEvents = 'none'; $('#kbar').classList.add('hidden'); $('#dock').classList.remove('hidden'); mods = {}; ['#main', '#pg-screen'].forEach(s => { $(s).style.paddingBottom = ''; }); $('#pg-screen').style.setProperty('--vkb', '0px'); if (curPage === 'screen') refit(); }
 
 /* ---------- shortcut decks ---------- */
 const deckById = id => DECKS.find(d => d.id === id) || DECKS[0];
@@ -1409,16 +1382,42 @@ function onPow(m) {
 }
 
 /* ---------- screen view ---------- */
-let shotMeta = null, shotBusy = false, shotOn = false, shotURL = '', vw = { s: 1, x: 0, y: 0, fit: 1, iw: 0, ih: 0 }, shotT, shotMon = 0, shotCount = 1, fpsN = 0, fpsT = 0;
-$('#vQ').innerHTML = ic('scan-line'); $('#vKb').innerHTML = ic('keyboard') + 'كيبورد'; $('#vFit').innerHTML = ic('maximize') + 'الحجم كله'; $('#vShot').innerHTML = ic('camera') + 'صوّرها وابعتها';
+let shotMeta = null, shotBusy = false, shotOn = false, shotURL = '', vw = { s: 1, x: 0, y: 0, fit: 1, iw: 0, ih: 0, px: .5, py: .5 }, shotT, shotMon = 0, shotCount = 1, fpsN = 0, fpsT = 0;
+$('#vQ').innerHTML = ic('scan-line'); $('#vKb').innerHTML = ic('keyboard') + 'كيبورد'; $('#vWide').innerHTML = ic('rectangle-horizontal') + 'بالعرض'; $('#vShot').innerHTML = ic('camera') + 'صوّرها'; $('#vPeek').innerHTML = ic('chevron-left');
 tap($('#vKb'), openKb);
-tap($('#vQ'), () => { S.shotQ = (S.shotQ + 1) % 3; saveS(); toast(['جودة خفيفة (أسرع)', 'جودة متوسطة', 'جودة عالية'][S.shotQ]); });
-tap($('#vFit'), () => { vw.s = vw.fit; center(); applyView(); });
-tap($('#vShot'), () => { send({ t: 'chatshot' }); toast('اتصوّرت — هتلاقيها في المشاركة', { label: 'افتح', fn: () => { history.back(); setTimeout(() => openPage('chat'), 50); } }); });
-tap($('#vMon'), () => { shotMon = shotCount > 1 ? (shotMon + 1) % (shotCount + 1) : 0; drawMon(); haptic(10); });
-function drawMon() { $('#vMon').innerHTML = ic('monitor') + (shotCount > 1 ? (shotMon ? `شاشة ${shotMon} من ${shotCount}` : 'تتبع الماوس') : 'شاشة واحدة'); }
+tap($('#vQ'), () => { S.shotQ = (S.shotQ + 1) % 3; saveS(); rails(true); toast(['جودة خفيفة (أسرع)', 'جودة متوسطة', 'جودة عالية'][S.shotQ]); });
+tap($('#vFit'), () => { if (vw.s > vw.fit * 1.01) { vw.s = vw.fit; center(); } else { vw.s = fillScale(); lookAt(vw.px, vw.py, .5); } applyView(); rails(true); });
+tap($('#vShot'), () => { rails(true); send({ t: 'chatshot' }); toast('اتصوّرت — هتلاقيها في المشاركة', { label: 'افتح', fn: () => { history.back(); setTimeout(() => openPage('chat'), 50); } }); });
+tap($('#vMon'), () => { shotMon = shotCount > 1 ? (shotMon + 1) % (shotCount + 1) : 0; drawMon(); rails(true); haptic(10); });
+tap($('#vPeek'), () => rails(true));
+function drawMon() { $('#vMon').classList.toggle('one', shotCount < 2); $('#vMon').innerHTML = ic('monitor') + (shotCount > 1 ? (shotMon ? `شاشة ${shotMon} من ${shotCount}` : 'تتبع الماوس') : 'شاشة واحدة'); }
+
+/* Phone held sideways: the picture gets the whole phone, without Android's own bars. */
+const wideQ = matchMedia('(orientation:landscape) and (max-height:620px)'), RAIL = 72;
+let immersed = false, railT, fitT;
+function syncWide() {
+  const on = curPage === 'screen' && wideQ.matches;
+  if (on !== immersed) { immersed = on; nat('immersive', { on }).catch(() => {}); }
+  refit();
+}
+wideQ.addEventListener('change', syncWide);
+// Turns the picture sideways even when the phone's auto-rotate is off. Back returns to upright.
+tap($('#vWide'), () => {
+  pushLayer(leaveWide);
+  nat('setOrientation', { mode: 'wide' }).catch(() => {
+    const el = document.documentElement;
+    Promise.resolve(el.requestFullscreen ? el.requestFullscreen() : Promise.reject()).then(() => screen.orientation.lock('landscape')).catch(() => { popLayer(leaveWide); toast('لف الموبايل بالعرض'); });
+  });
+});
+function leaveWide() { nat('setOrientation', { mode: 'free' }).catch(() => { try { screen.orientation.unlock(); if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {} }); }
+// Buttons that sit on top of the picture hide after a moment; beside it they always stay.
+function rails(show) {
+  const p = $('#pg-screen'); clearTimeout(railT); p.classList.toggle('bare', !show);
+  if (show && p.classList.contains('over')) railT = setTimeout(() => p.classList.add('bare'), 3500);
+}
 function screenActive(on) {
   shotOn = on && st.on; clearTimeout(shotT);
+  syncWide();
   if (!on) return;
   drawMon(); requestShot();
 }
@@ -1442,16 +1441,39 @@ function onFrame(blob) {
     const inside = meta.cx >= 0 && meta.cy >= 0 && meta.cx <= meta.sw && meta.cy <= meta.sh;
     c.classList.toggle('hidden', !inside);
     c.style.left = (vw.x + meta.cx / meta.sw * vw.iw * vw.s) + 'px'; c.style.top = (vw.y + meta.cy / meta.sh * vw.ih * vw.s) + 'px';
-    fpsN++; const now = performance.now(); if (now - fpsT > 1000) { $('#vLive span').textContent = 'LIVE · ' + Math.round(fpsN * 1000 / (now - fpsT)) + ' fps'; fpsN = 0; fpsT = now; }
+    fpsN++; const now = performance.now(); if (now - fpsT > 1000) { $('#vLive span').textContent = Math.round(fpsN * 1000 / (now - fpsT)) + ' fps'; fpsN = 0; fpsT = now; }
     $('#vLive').classList.add('on');
     shotT = setTimeout(requestShot, 40);
   };
   img.src = url;
 }
-function fitView() { const v = $('#view'); vw.fit = Math.min(v.clientWidth / vw.iw, v.clientHeight / vw.ih); vw.s = vw.fit; center(); applyView(); }
+function fitView() {
+  const v = $('#view'), W = v.clientWidth, H = v.clientHeight, p = $('#pg-screen');
+  if (!vw.iw || !W || !H) return;
+  vw.fit = Math.min(W / vw.iw, H / vw.ih); vw.s = vw.fit; center();
+  const gap = wideQ.matches ? (W - vw.iw * vw.fit) / 2 : 0;
+  vw.tight = gap < RAIL; p.style.setProperty('--vgap', Math.max(gap, RAIL) + 'px');
+  // Typing leaves only a strip above the keyboard: show the place that was tapped, at a readable size.
+  const typing = kbOpen && wideQ.matches; p.classList.toggle('typing', typing);
+  if (typing) { vw.s = fillScale(); lookAt(vw.px, vw.py, .5); }
+  applyView(); rails(true);
+}
+function refit() { clearTimeout(fitT); fitT = setTimeout(() => { if (curPage === 'screen') fitView(); }, 120); }
+const fillScale = () => { const v = $('#view'); return Math.min(Math.max(v.clientWidth / vw.iw, v.clientHeight / vw.ih), vw.fit * 6) || vw.fit; };
 function center() { const v = $('#view'); vw.x = (v.clientWidth - vw.iw * vw.s) / 2; vw.y = (v.clientHeight - vw.ih * vw.s) / 2; }
-function applyView() { const i = $('#viewImg'); i.style.width = vw.iw + 'px'; i.style.height = vw.ih + 'px'; i.style.transform = `translate(${vw.x}px,${vw.y}px) scale(${vw.s})`; }
-window.addEventListener('resize', () => { if (curPage === 'screen' && vw.iw) setTimeout(fitView, 200); });
+function lookAt(nx, ny, at) { const v = $('#view'); vw.x = v.clientWidth / 2 - nx * vw.iw * vw.s; vw.y = v.clientHeight * at - ny * vw.ih * vw.s; clampView(); }
+function clampView() { // sideways, an edge of the picture can be pulled out from under the buttons
+  const v = $('#view'), W = v.clientWidth, H = v.clientHeight, w = vw.iw * vw.s, h = vw.ih * vw.s, r = wideQ.matches && !kbOpen ? RAIL : 0;
+  vw.x = w <= W + 1 && vw.s <= vw.fit * 1.01 ? (W - w) / 2 : clamp(vw.x, Math.min(W - w - r, (W - w) / 2), Math.max(r, (W - w) / 2));
+  vw.y = h <= H ? (H - h) / 2 : clamp(vw.y, H - h, 0);
+}
+function applyView() {
+  const i = $('#viewImg'), big = vw.s > vw.fit * 1.01;
+  i.style.width = vw.iw + 'px'; i.style.height = vw.ih + 'px'; i.style.transform = `translate(${vw.x}px,${vw.y}px) scale(${vw.s})`;
+  $('#pg-screen').classList.toggle('over', wideQ.matches && (big || vw.tight));
+  if (vw.big !== big || !$('#vFit').firstChild) { vw.big = big; $('#vFit').innerHTML = big ? ic('minimize-2') + 'كلها' : ic('maximize-2') + 'كبّرها'; }
+}
+window.addEventListener('resize', refit);
 (function initView() {
   const v = $('#view'); let t0 = 0, p0 = null, moved = false, n = 0, lastTap = 0, lp, d0 = 0, c0 = null, longDone = false;
   const pos = t => { const r = v.getBoundingClientRect(); return { x: t.clientX - r.left, y: t.clientY - r.top }; };
@@ -1470,15 +1492,13 @@ window.addEventListener('resize', () => { if (curPage === 'screen' && vw.iw) set
       const a = pos(ts[0]), b = pos(ts[1]), d = Math.hypot(a.x - b.x, a.y - b.y), c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const ns = Math.max(vw.fit, Math.min(vw.fit * 6, vw.s * d / (d0 || d))), k = ns / vw.s;
       vw.x = c.x - (c0.x - vw.x) * k; vw.y = c.y - (c0.y - vw.y) * k; vw.s = ns; d0 = d; c0 = c;
-      const W = v.clientWidth, H = v.clientHeight, iw = vw.iw * ns, ih = vw.ih * ns;
-      vw.x = iw <= W ? (W - iw) / 2 : Math.min(0, Math.max(W - iw, vw.x)); vw.y = ih <= H ? (H - ih) / 2 : Math.min(0, Math.max(H - ih, vw.y));
-      applyView(); moved = true;
+      clampView(); applyView(); rails(true); moved = true;
     }
   }, { passive: false });
   v.addEventListener('touchend', e => {
     e.preventDefault(); if (e.targetTouches.length) return; clearTimeout(lp);
     const now = performance.now();
-    if (n === 1 && !moved && !longDone && now - t0 < 400) { const q = norm(p0); if (inside(q)) { const dbl = now - lastTap < 320; send({ t: 'abs', x: +q.x.toFixed(4), y: +q.y.toFixed(4), c: dbl ? 3 : 1 }); lastTap = dbl ? 0 : now; haptic(10); } }
+    if (n === 1 && !moved && !longDone && now - t0 < 400) { const q = norm(p0); if (inside(q)) { vw.px = q.x; vw.py = q.y; const dbl = now - lastTap < 320; send({ t: 'abs', x: +q.x.toFixed(4), y: +q.y.toFixed(4), c: dbl ? 3 : 1 }); lastTap = dbl ? 0 : now; haptic(10); } }
     n = 0;
   }, { passive: false });
 })();

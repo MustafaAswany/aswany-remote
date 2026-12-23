@@ -3,6 +3,7 @@
 Control a Windows PC from an Android phone (or any phone browser) over the local Wi‑Fi.
 
 - `pc/` — Windows tray program (Go, standard library only). Serves the phone UI, handles pairing and input.
+- `pc/peers.go`, `pc/local/desk.*` — controlling one computer from another (Mac ↔ Windows).
 - `www/` — phone UI (plain HTML/CSS/JS). Bundled into the Android app and also served by the PC.
 - `android-native/` — small Capacitor plugin (UDP discovery, volume keys, haptics, clipboard).
 - `installer/` — Inno Setup script. `site/` — download page (GitHub Pages).

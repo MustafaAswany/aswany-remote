@@ -12,6 +12,7 @@
   <div class="brand"><div class="logo" data-i="mouse-pointer-2"></div><span><b>Aswany Remote</b><small id="ver">—</small></span></div>
   <button class="nav on" data-t="home"><span data-i="house"></span>الحالة</button>
   <button class="nav" data-t="chat"><span data-i="messages-square"></span>المشاركة<span class="cnt" id="unread" hidden></span></button>
+  <button class="nav" data-t="ctl"><span data-i="monitor"></span>تحكم في كمبيوتر</button>
   <button class="nav" data-t="set"><span data-i="settings"></span>الإعدادات</button>
   <div class="side-status" id="side"></div>
 </aside>
@@ -35,6 +36,15 @@
       <form class="composer" id="composer"><button type="button" class="ib" id="attach" title="ابعت ملفات"><span data-i="paperclip"></span></button><input id="chatIn" placeholder="اكتب رسالة أو لينك، أو اسحب ملفات وصور هنا..." autocomplete="off"><button class="btn" id="sendBtn"><span data-i="send"></span>ابعت</button></form>
       <input type="file" id="files" multiple hidden>
     </div>
+  </section>
+
+  <section class="tab" id="ctlTab">
+    <h1>تحكم في كمبيوتر تاني</h1><p class="sub">شاشته تظهر قدامك، والماوس والكيبورد بتوع الجهاز ده يشتغلوا عليه.</p>
+    <div class="card"><h2><span data-i="laptop"></span>الكمبيوترات<span class="sp"></span><button class="btn alt" id="peerScan"><span data-i="refresh-cw"></span>دوّر تاني</button></h2><div id="peers"></div></div>
+    <div class="card"><h2><span data-i="globe"></span>كمبيوتر على شبكة تانية</h2>
+      <p class="mut">شغّل Tailscale على الجهازين بنفس الحساب، واكتب عنوان الكمبيوتر التاني (بيبدأ بـ 100).</p>
+      <form class="row" id="peerForm" style="margin-top:10px"><input class="txt" id="peerIp" dir="ltr" placeholder="100.0.0.0" autocomplete="off"><button class="btn">اتصل</button></form></div>
+    <p class="mut">لازم Aswany Remote يكون شغال على الكمبيوتر التاني. أول مرة هيطلب الكود اللي ظاهر على شاشته.</p>
   </section>
 
   <section class="tab" id="setTab">

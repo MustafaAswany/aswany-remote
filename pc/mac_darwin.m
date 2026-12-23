@@ -457,6 +457,70 @@ void mac_window_open(const char *curl) {
     });
 }
 
+// ---------------- control window: another computer's screen ----------------
+
+@interface ARCtl : NSObject <NSWindowDelegate, WKScriptMessageHandler>
+@property (strong) NSWindow *win;
+@property (strong) WKWebView *web;
+@end
+
+static NSMutableArray<ARCtl *> *gCtls; // open windows stay alive here
+
+@implementation ARCtl
+- (void)userContentController:(WKUserContentController *)c didReceiveScriptMessage:(WKScriptMessage *)m {
+    if ([m.body isEqual:@"full"]) [self.win toggleFullScreen:nil];
+    else if ([m.body isEqual:@"close"]) [self.win performClose:nil];
+}
+- (void)windowDidBecomeKey:(NSNotification *)n {
+    [self.win makeFirstResponder:self.web];
+}
+- (void)windowWillClose:(NSNotification *)n {
+    [self.web.configuration.userContentController removeScriptMessageHandlerForName:@"ar"];
+    [self.web loadHTMLString:@"" baseURL:nil]; // ends the connection at once
+    ARCtl *me = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [gCtls removeObject:me]; });
+}
+@end
+
+void mac_control_open(const char *curl, const char *ctitle) {
+    NSString *s = [NSString stringWithUTF8String:curl];
+    NSString *t = [NSString stringWithUTF8String:ctitle] ?: @"";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSURL *want = s ? [NSURL URLWithString:s] : nil;
+        if (!want) return;
+        if (!gWinDel) gWinDel = [ARWin new];
+        if (!gCtls) gCtls = [NSMutableArray new];
+        ARCtl *c = [ARCtl new];
+        NSRect r = NSMakeRect(0, 0, 1280, 846);
+        NSWindow *w = [[NSWindow alloc] initWithContentRect:r
+                                                  styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:NO];
+        w.title = [t stringByAppendingString:@" — Aswany Remote"];
+        w.releasedWhenClosed = NO;
+        w.minSize = NSMakeSize(640, 420);
+        w.backgroundColor = NSColor.blackColor;
+        w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+        w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+        w.delegate = c;
+        WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
+        [cfg.userContentController addScriptMessageHandler:c name:@"ar"];
+        WKWebView *web = [[WKWebView alloc] initWithFrame:r configuration:cfg];
+        web.navigationDelegate = gWinDel;
+        web.UIDelegate = gWinDel;
+        [web setValue:@NO forKey:@"drawsBackground"];
+        w.contentView = web;
+        c.win = w;
+        c.web = web;
+        [gCtls addObject:c];
+        [web loadRequest:[NSURLRequest requestWithURL:want]];
+        [w center];
+        [NSApp activateIgnoringOtherApps:YES];
+        [w makeKeyAndOrderFront:nil];
+        [w makeFirstResponder:web];
+    });
+}
+
 // ---------------- menu-bar icon ----------------
 
 @interface ARTray : NSObject <NSMenuDelegate>

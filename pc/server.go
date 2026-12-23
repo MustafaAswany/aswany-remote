@@ -48,6 +48,7 @@ type Config struct {
 	Devices      map[string]*Device `json:"devices"`
 	FirstRunDone bool               `json:"firstRunDone"`
 	OpenLAN      bool               `json:"openLan"`
+	Peers        map[string]*Peer   `json:"peers,omitempty"` // computers controlled from this one
 }
 
 type client struct {
@@ -70,6 +71,8 @@ type client struct {
 	model  string
 	drv    *drive
 	gheld  map[string]bool
+	kind   string            // "pc" when another computer is in control
+	chars  map[string]func() // typed characters still held down -> how to let go
 }
 
 func (c *client) send(v any) {
@@ -297,6 +300,13 @@ func (s *Server) localOnly(h http.Handler) http.Handler {
 			http.Error(w, "local only", 403)
 			return
 		}
+		// A website open in this computer's browser can reach 127.0.0.1 too: only our own window may ask.
+		if o := r.Header.Get("Origin"); o != "" {
+			if u, err := url.Parse(o); err != nil || u.Host != r.Host {
+				http.Error(w, "own window only", 403)
+				return
+			}
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		h.ServeHTTP(w, r)
 	})
@@ -311,6 +321,11 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.handleChatAPI(w, r)
+		return
+	}
+	switch r.URL.Path {
+	case "/api/relay", "/api/peers", "/api/peers/forget", "/api/control", "/api/clip":
+		s.handlePeerAPI(w, r)
 		return
 	}
 	if r.URL.Path == "/api/openurl" && r.Method == "POST" {
@@ -401,13 +416,14 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		Batt  int    `json:"batt"`
 		Chg   bool   `json:"chg"`
 		Model string `json:"model"`
+		Kind  string `json:"kind"`
 	}
 	conns := []conn{}
 	for c := range s.clients {
 		if c.authed {
 			host, _, _ := net.SplitHostPort(c.remote)
 			c.mu.Lock()
-			conns = append(conns, conn{c.devID, c.name, host, c.since, c.batt, c.chg, c.model})
+			conns = append(conns, conn{c.devID, c.name, host, c.since, c.batt, c.chg, c.model, c.kind})
 			c.mu.Unlock()
 		}
 	}
@@ -602,6 +618,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		for k := range c.gheld {
 			beGameKey(k, false)
 		}
+		for _, up := range c.chars {
+			up()
+		}
 		c.driveStop()
 		for b := range c.btn {
 			beButton(b, false)
@@ -646,7 +665,7 @@ func (s *Server) welcome(c *client) {
 	c.batt = -1
 	log.Printf("phone %q connected from %s", c.name, c.remote)
 	exe, title := beActive()
-	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs()})
+	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "ch": true})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
 	s.ensureMedia()
 	h := s.media
@@ -861,6 +880,20 @@ func (s *Server) handle(c *client, m *msg) {
 			beKey(m.K[0], false)
 			delete(c.held, m.K[0])
 		}
+	case "ch": // one character from a computer's keyboard, held for as long as the key is
+		if m.D != 1 {
+			if up := c.chars[m.S]; up != nil {
+				up()
+				delete(c.chars, m.S)
+			}
+		} else if r := []rune(m.S); len(r) == 1 {
+			if up := beCharDown(r[0]); up != nil {
+				if c.chars == nil {
+					c.chars = map[string]func(){}
+				}
+				c.chars[m.S] = up
+			}
+		}
 	case "tx":
 		if len(m.S) <= 20000 {
 			beText(m.S)
@@ -894,6 +927,9 @@ func (s *Server) handle(c *client, m *msg) {
 	case "devinfo":
 		c.mu.Lock()
 		c.batt, c.chg = m.N, m.On
+		if m.Op == "pc" {
+			c.kind = "pc"
+		}
 		if m.Name != "" && len(m.Name) < 60 {
 			c.model = m.Name
 		}

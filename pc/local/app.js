@@ -14,7 +14,8 @@ document.querySelectorAll('.nav').forEach(b => b.onclick = () => show(b.dataset.
 function show(t) {
   tab = t;
   document.querySelectorAll('.nav').forEach(b => b.classList.toggle('on', b.dataset.t === t));
-  ['home', 'chat', 'set'].forEach(x => $('#' + x + 'Tab').classList.toggle('on', x === t));
+  ['home', 'chat', 'ctl', 'set'].forEach(x => $('#' + x + 'Tab').classList.toggle('on', x === t));
+  if (t === 'ctl') scanPeers();
   if (t === 'chat') { unread = 0; drawUnread(); renderChat(true); $('#chatIn').focus(); }
 }
 $('#site').onclick = e => { e.preventDefault(); openUrl(info ? info.site : 'https://mustafaaswany.github.io/aswany-remote/'); };
@@ -26,9 +27,9 @@ function render() {
   if (!ipSel || !info.ips.includes(ipSel)) ipSel = info.ips[0] || '';
   $('#ver').textContent = 'إصدار ' + info.ver;
   const conns = info.connected || [];
-  $('#side').innerHTML = conns.length ? `<b><span class="dot"></span>${conns.length === 1 ? 'موبايل واحد متصل' : conns.length + ' موبايلات متصلة'}</b>${esc(conns[0].name)} · ${ago(conns[0].since)}`
+  $('#side').innerHTML = conns.length ? `<b><span class="dot"></span>${conns.length > 1 ? conns.length + ' أجهزة متصلة' : conns[0].kind === 'pc' ? 'كمبيوتر متصل' : 'موبايل واحد متصل'}</b>${esc(conns[0].name)} · ${ago(conns[0].since)}`
     : `<b><span class="dot" style="background:var(--mut);box-shadow:none"></span>مفيش موبايل متصل</b>افتح التطبيق على الموبايل`;
-  $('#conns').innerHTML = conns.length ? conns.map(c => `<div class="live"><span class="ph">${ic('smartphone')}</span><span class="who"><b>${esc(c.model || c.name)}</b><small>
+  $('#conns').innerHTML = conns.length ? conns.map(c => `<div class="live"><span class="ph">${ic(c.kind === 'pc' ? 'laptop' : 'smartphone')}</span><span class="who"><b>${esc(c.model || c.name)}</b><small>
       <span>${ic('wifi')} <span dir="ltr">${esc(c.ip)}</span></span>${c.batt >= 0 ? `<span>${ic(c.chg ? 'battery-charging' : 'battery-medium')} ${c.batt}%${c.chg ? ' بيشحن' : ''}</span>` : ''}<span class="ago">${ic('timer')} ${ago(c.since)}</span></small></span>
       <button class="btn alt" data-kick="${esc(c.id)}">${ic('unplug')}اقطع الاتصال</button><button class="btn ghost" data-forget="${esc(c.id)}">${ic('trash-2')}انسى</button></div>`).join('')
     : `<div class="none"><span class="ph">${ic('smartphone')}</span><span><b>مفيش موبايل متصل دلوقتي</b><br><span class="mut">افتح Aswany Remote على الموبايل — هيلاقي الكمبيوتر ده لوحده.</span></span></div>`;
@@ -124,6 +125,33 @@ $('#saveName').onclick = async () => { info = await api('/api/rename?name=' + en
 $('#auto').onchange = async e => { info = await api('/api/autostart?on=' + (e.target.checked ? 1 : 0), { method: 'POST' }); render(); };
 $('#permReset').onclick = () => post('/api/perm?open=reset');
 $('#openLan').onchange = async e => { info = await api('/api/open?on=' + (e.target.checked ? 1 : 0), { method: 'POST' }); render(); };
+
+/* ---------- controlling another computer ---------- */
+let peers = [], scanning = false;
+function drawPeers(err) {
+  $('#peers').innerHTML = (err ? `<div class="warn">${ic('triangle-alert')}<span class="sp">${esc(err)}</span></div>` : '')
+    + (peers.length ? peers.map((p, i) => `<div class="dev peer">${ic('laptop')}<b>${esc(p.name)}<small dir="ltr">${esc(p.ip)}</small></b>${p.on ? '' : `<small>مش متاح دلوقتي</small><button class="btn ghost" data-pf="${i}">انسى</button>`}<button class="btn${p.on ? '' : ' alt'}" data-pc="${i}">${ic('monitor')}اتحكم</button></div>`).join('')
+      : `<div class="empty">${scanning ? 'بيدوّر على الشبكة…' : 'مفيش كمبيوتر ظاهر. افتح Aswany Remote على الكمبيوتر التاني، واتأكد إنه على نفس الواي فاي.'}</div>`);
+  document.querySelectorAll('[data-pc]').forEach(b => b.onclick = () => { const p = peers[b.dataset.pc]; control(p.ip, p.port, b); });
+  document.querySelectorAll('[data-pf]').forEach(b => b.onclick = async () => { await post('/api/peers/forget?id=' + encodeURIComponent(peers[b.dataset.pf].id)); scanPeers(); });
+}
+async function scanPeers() {
+  if (scanning) return;
+  scanning = true; $('#peerScan').disabled = true; drawPeers();
+  try { peers = (await api('/api/peers', { method: 'POST' })).list || []; } catch (e) {}
+  scanning = false; $('#peerScan').disabled = false; drawPeers();
+}
+async function control(ip, port, b) {
+  b.disabled = true;
+  let r = {}; try { r = await api(`/api/control?ip=${encodeURIComponent(ip)}&port=${port || 8765}`, { method: 'POST' }); } catch (e) {}
+  b.disabled = false; drawPeers(r.err || '');
+}
+$('#peerScan').onclick = scanPeers;
+$('#peerForm').onsubmit = e => {
+  e.preventDefault();
+  const m = /^\s*([\d.]+)(?::(\d+))?\s*$/.exec($('#peerIp').value.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  control(m ? m[1] : '', m && m[2], e.target.querySelector('button'));
+};
 
 /* ---------- chat ---------- */
 const linkify = t => esc(t).replace(/https?:\/\/[^\s<]+/g, u => `<a data-u="${u}">${u}</a>`);

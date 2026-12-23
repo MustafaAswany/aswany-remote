@@ -22,6 +22,7 @@ void mac_appop(int pid, int op);
 void mac_stats(int *cpu, int *ram);
 void mac_tray_run(const void *icon, int iconLen);
 void mac_window_open(const char *url);
+void mac_control_open(const char *url, const char *title);
 long mac_clip_count(void);
 
 #endif

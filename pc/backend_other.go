@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	_ "image/png"
 	"os"
 	"path/filepath"
 	"sync"
@@ -58,11 +59,20 @@ func beFocus(h uint64)           { rec("focus %d", h) }
 func beWinOp(h uint64, o string) { rec("winop %d %s", h, o) }
 func beOpen(t string) error      { rec("open %s", t); return nil }
 func beOpenUI(u string)          { beOpen(u) }
-func beAutostartGet() bool       { return false }
-func beAutostartSet(on bool)     {}
-func beSingleInstance() bool     { return true }
-func beAutoUpdateOK() bool       { return false }
-func bePauseMedia(on bool)       { rec("pause %v", on) }
+func beOpenControl(u, _ string)  { beOpen(u) }
+func beCharDown(r rune) func() {
+	if r > 126 { // stands for a letter the PC's current keyboard language does not have
+		beText(string(r))
+		return nil
+	}
+	rec("char %c down", r)
+	return func() { rec("char %c up", r) }
+}
+func beAutostartGet() bool   { return false }
+func beAutostartSet(on bool) {}
+func beSingleInstance() bool { return true }
+func beAutoUpdateOK() bool   { return false }
+func bePauseMedia(on bool)   { rec("pause %v", on) }
 
 var stubSeq uint32
 
@@ -103,6 +113,9 @@ func beConfigDir() string {
 	return filepath.Join(os.TempDir(), "aswany-remote-config")
 }
 func beShot(maxW, q, mon int) ([]byte, ShotInfo, error) {
+	if p := os.Getenv("ASWANY_SHOT"); p != "" {
+		return stubPicture(p, maxW, q)
+	}
 	w, h := 640, 360
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	for y := 0; y < h; y++ {
@@ -116,6 +129,31 @@ func beShot(maxW, q, mon int) ([]byte, ShotInfo, error) {
 		mon = 1
 	}
 	return out.Bytes(), ShotInfo{SW: 1920, SH: 1080, CX: stubX, CY: stubY, W: w, H: h, Mon: mon, Count: 2}, nil
+}
+
+// stubPicture serves a picture file as the PC's screen (ASWANY_SHOT=screen.png), to see the real layout in tests.
+func stubPicture(p string, maxW, q int) ([]byte, ShotInfo, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, ShotInfo{}, err
+	}
+	defer f.Close()
+	src, _, err := image.Decode(f)
+	if err != nil {
+		return nil, ShotInfo{}, err
+	}
+	b := src.Bounds()
+	w := min(max(maxW, 160), b.Dx())
+	h := b.Dy() * w / b.Dx()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.Set(x, y, src.At(b.Min.X+x*b.Dx()/w, b.Min.Y+y*b.Dy()/h))
+		}
+	}
+	var out bytes.Buffer
+	err = jpeg.Encode(&out, img, &jpeg.Options{Quality: min(max(q, 20), 95)})
+	return out.Bytes(), ShotInfo{SW: b.Dx(), SH: b.Dy(), CX: stubX * b.Dx() / 1920, CY: stubY * b.Dy() / 1080, W: w, H: h, Mon: 1, Count: 1}, err
 }
 
 func runTray(s *Server)            { select {} }
