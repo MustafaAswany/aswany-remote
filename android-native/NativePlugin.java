@@ -1,6 +1,8 @@
 package com.aswany.remote;
 
 import android.content.ClipData;
+import java.util.Map;
+import android.net.wifi.WifiManager;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.os.Build;
@@ -31,72 +33,80 @@ public class NativePlugin extends Plugin {
 
     public static volatile boolean volumeKeys = false;
 
-    /** Finds PCs running Aswany Remote on the Wi-Fi with a UDP broadcast. */
+    /** Finds PCs running Aswany Remote on the Wi-Fi (see Finder). */
     @PluginMethod
     public void discover(final PluginCall call) {
         final int port = call.getInt("port", 8765);
-        final int timeout = call.getInt("timeout", 1100);
+        final int timeout = call.getInt("timeout", 2500);
+        final String want = call.getString("want", "");
+        final List<String> known = new ArrayList<String>();
+        try {
+            JSArray a = call.getArray("ips", new JSArray());
+            for (int i = 0; i < a.length(); i++) known.add(a.getString(i));
+        } catch (Exception ignored) {}
         new Thread(new Runnable() {
             @Override
             public void run() {
-                JSArray found = new JSArray();
-                Set<String> seen = new HashSet<String>();
-                DatagramSocket sock = null;
+                // Without this lock many phones ignore packets that were not addressed to them.
+                WifiManager.MulticastLock ml = null;
                 try {
-                    sock = new DatagramSocket();
-                    sock.setBroadcast(true);
-                    byte[] q = "ASWANY_REMOTE?".getBytes("UTF-8");
-                    List<InetAddress> targets = new ArrayList<InetAddress>();
-                    targets.add(InetAddress.getByName("255.255.255.255"));
+                    ml = wifi().createMulticastLock("aswany-find");
+                    ml.setReferenceCounted(false);
+                    ml.acquire();
+                } catch (Exception ignored) {}
+                List<String> shout = new ArrayList<String>(), nets = new ArrayList<String>();
+                shout.add("255.255.255.255");
+                try {
                     Enumeration<NetworkInterface> ifs = NetworkInterface.getNetworkInterfaces();
                     while (ifs != null && ifs.hasMoreElements()) {
                         NetworkInterface ni = ifs.nextElement();
-                        try {
-                            if (!ni.isUp() || ni.isLoopback()) continue;
-                            for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
-                                InetAddress b = ia.getBroadcast();
-                                if (b != null) targets.add(b);
-                            }
-                        } catch (Exception ignored) {}
-                    }
-                    for (int round = 0; round < 2; round++) {
-                        for (InetAddress t : targets) {
-                            try {
-                                sock.send(new DatagramPacket(q, q.length, t, port));
-                            } catch (Exception ignored) {}
+                        if (!ni.isUp() || ni.isLoopback()) continue;
+                        for (InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                            if (ia.getBroadcast() == null) continue; // mobile data and VPNs have none
+                            shout.add(ia.getBroadcast().getHostAddress());
+                            String me = ia.getAddress().getHostAddress();
+                            nets.add(me.substring(0, me.lastIndexOf('.')));
                         }
                     }
-                    long end = System.currentTimeMillis() + timeout;
-                    byte[] buf = new byte[1024];
-                    while (true) {
-                        long left = end - System.currentTimeMillis();
-                        if (left <= 0) break;
-                        sock.setSoTimeout((int) left);
-                        DatagramPacket p = new DatagramPacket(buf, buf.length);
-                        try {
-                            sock.receive(p);
-                        } catch (SocketTimeoutException e) {
-                            break;
-                        }
-                        String ip = p.getAddress().getHostAddress();
-                        String s = new String(p.getData(), 0, p.getLength(), "UTF-8");
-                        if (!s.startsWith("{") || seen.contains(ip)) continue;
-                        try {
-                            JSObject o = new JSObject(s);
-                            o.put("ip", ip);
-                            found.put(o);
-                            seen.add(ip);
-                        } catch (Exception ignored) {}
-                    }
-                } catch (Exception ignored) {
-                } finally {
-                    if (sock != null) sock.close();
+                } catch (Exception ignored) {}
+                JSArray found = new JSArray();
+                for (Map.Entry<String, String> e : Finder.find(port, timeout, shout, known, nets, want).entrySet()) {
+                    try {
+                        JSObject o = new JSObject(e.getValue());
+                        o.put("ip", e.getKey());
+                        found.put(o);
+                    } catch (Exception ignored) {}
                 }
+                if (ml != null) try { ml.release(); } catch (Exception ignored) {}
                 JSObject r = new JSObject();
                 r.put("list", found);
                 call.resolve(r);
             }
         }).start();
+    }
+
+    private WifiManager wifi() {
+        return (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+    }
+
+    private WifiManager.WifiLock wifiLock = null;
+
+    /** Keeps the phone's Wi-Fi from napping between touches while it controls a computer. */
+    @PluginMethod
+    public void steadyWifi(PluginCall call) {
+        boolean on = call.getBoolean("on", false);
+        try {
+            if (on && wifiLock == null) {
+                int mode = android.os.Build.VERSION.SDK_INT >= 29 ? 4 /* FULL_LOW_LATENCY */ : 3 /* FULL_HIGH_PERF */;
+                wifiLock = wifi().createWifiLock(mode, "aswany-remote");
+                wifiLock.setReferenceCounted(false);
+            }
+            if (wifiLock != null) {
+                if (on) wifiLock.acquire();
+                else if (wifiLock.isHeld()) wifiLock.release();
+            }
+        } catch (Exception ignored) {}
+        call.resolve();
     }
 
     // When the Wi-Fi has no internet, Android quietly sends apps through mobile data, and then the

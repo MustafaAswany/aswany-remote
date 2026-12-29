@@ -43,7 +43,7 @@ if (!m.includes('android.hardware.camera')) {
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 </manifest>`);
 }
-for (const p of ['VIBRATE', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'INTERNET', 'CAMERA', 'READ_PHONE_STATE', 'REQUEST_INSTALL_PACKAGES', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'POST_NOTIFICATIONS']) {
+for (const p of ['VIBRATE', 'ACCESS_NETWORK_STATE', 'ACCESS_WIFI_STATE', 'CHANGE_WIFI_MULTICAST_STATE', 'WAKE_LOCK', 'INTERNET', 'CAMERA', 'READ_PHONE_STATE', 'REQUEST_INSTALL_PACKAGES', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_MEDIA_PLAYBACK', 'POST_NOTIFICATIONS']) {
   if (!m.includes(`android.permission.${p}"`)) m = m.replace('</manifest>', `    <uses-permission android:name="android.permission.${p}" />\n</manifest>`);
 }
 fs.writeFileSync(mf, m);

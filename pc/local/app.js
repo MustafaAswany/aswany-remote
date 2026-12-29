@@ -47,6 +47,7 @@ function render() {
     if (!info.perm.ax) w += `<div class="warn">${ic('hand')}<span class="sp">لازم تسمح للبرنامج يتحكم في الماوس والكيبورد: فعّل Aswany Remote في <b>Accessibility</b>.</span><button class="btn" data-perm="ax">افتح الإعدادات</button></div>`;
     if (!info.perm.screen) w += `<div class="warn">${ic('monitor')}<span class="sp">عشان تشوف الشاشة من الموبايل: فعّله في <b>Screen Recording</b> وبعدها اقفل البرنامج وافتحه.</span><button class="btn alt" data-perm="screen">افتح الإعدادات</button></div>`;
   }
+  if (info.w24) w += `<div class="warn">${ic('wifi')}<span class="sp"><b>الاتصال بالموبايل ممكن يقطع:</b> اللاب على واي فاي 2.4 جيجا وموصّل بشاشة خارجية، وكابل الشاشة بيشوش على التردد ده. وصّل اللاب بشبكة <b>5 جيجا</b> من نفس الراوتر، أو بكابل نت.</span></div>`;
   if (!info.ips.length) w += `<div class="warn">${ic('wifi-off')}<span class="sp">الكمبيوتر مش متصل بأي شبكة.</span></div>`;
   $('#warns').innerHTML = w;
   document.querySelectorAll('[data-perm]').forEach(b => b.onclick = () => post('/api/perm?open=' + b.dataset.perm));

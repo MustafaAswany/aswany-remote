@@ -40,6 +40,7 @@ type Device struct {
 	Name  string `json:"name"`
 	Token string `json:"token"`
 	Last  int64  `json:"last"`
+	Addr  string `json:"addr,omitempty"` // last address on the home network
 }
 
 type Config struct {
@@ -71,6 +72,7 @@ type client struct {
 	model  string
 	drv    *drive
 	gheld  map[string]bool
+	bg     bool              // the phone app went to the background
 	kind   string            // "pc" when another computer is in control
 	chars  map[string]func() // typed characters still held down -> how to let go
 }
@@ -109,7 +111,9 @@ type Server struct {
 	apps      []AppLink
 	appsTime  time.Time
 	upd       *updater
-	uiGo      string // page the window should jump to
+	net       NetInfo
+	lastGone  time.Time // when a phone last disconnected
+	uiGo      string    // page the window should jump to
 	outbox    map[string]outItem
 	media     *mediaHub
 	chat      *chatStore
@@ -275,6 +279,7 @@ func (s *Server) Start() error {
 	go forever("clipboard", s.clipLoop)
 	go forever("updates", s.updateLoop)
 	go forever("stay awake", s.awakeLoop)
+	go forever("network", s.netLoop)
 	go s.serve(ln, mux)
 	return nil
 }
@@ -443,7 +448,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(conns, func(i, j int) bool { return conns[i].Since < conns[j].Since })
 	out := map[string]any{
 		"name": s.cfg.Name, "port": s.port, "pin": s.pin, "key": s.qrKey, "ips": localIPs(),
-		"connected": conns, "chatSeq": s.chat.lastSeq(), "devices": devs, "ver": Version, "go": s.uiGo, "site": pagesURL,
+		"connected": conns, "chatSeq": s.chat.lastSeq(), "devices": devs, "ver": Version, "go": s.uiGo, "site": pagesURL, "net": s.net, "w24": s.net.band24() && s.net.Ext,
 		"locked": time.Now().Before(s.pinLock), "openLan": s.cfg.OpenLAN,
 	}
 	s.uiGo = ""
@@ -480,11 +485,7 @@ func (s *Server) udpResponder() {
 		if string(buf[:n]) != "ASWANY_REMOTE?" {
 			continue
 		}
-		s.mu.Lock()
-		name := s.cfg.Name
-		s.mu.Unlock()
-		b, _ := json.Marshal(map[string]any{"app": "aswany-remote", "name": name, "id": s.cfg.ID, "port": s.port, "ver": Version})
-		pc.WriteTo(b, addr)
+		pc.WriteTo(s.hello(), addr)
 	}
 }
 
@@ -649,7 +650,14 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		op, data, err := ws.Read()
 		if err != nil {
 			if c.authed {
-				log.Printf("phone %q disconnected after %ds: %v", c.name, time.Now().Unix()-c.since, err)
+				why := ""
+				if c.bg {
+					why = " (the app was in the background)"
+				}
+				log.Printf("phone %q disconnected after %ds%s: %v", c.name, time.Now().Unix()-c.since, why, err)
+				s.mu.Lock()
+				s.lastGone = time.Now()
+				s.mu.Unlock()
 			}
 			return
 		}
@@ -677,8 +685,15 @@ func (s *Server) welcome(c *client) {
 	c.since = time.Now().Unix()
 	c.batt = -1
 	log.Printf("phone %q connected from %s", c.name, c.remote)
+	s.mu.Lock()
+	ni := s.net
+	if d, a := s.cfg.Devices[c.devID], homeAddr(c.remote); d != nil && a != "" && d.Addr != a {
+		d.Addr = a
+		s.save()
+	}
+	s.mu.Unlock()
 	exe, title := beActive()
-	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "wan": outsideIP(), "ch": true})
+	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "wan": outsideIP(), "w24": ni.band24(), "ch": true})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
 	s.ensureMedia()
 	h := s.media
@@ -875,6 +890,8 @@ func (s *Server) handle(c *client, m *msg) {
 		if len(m.K) == 1 && beKey(m.K[0], true) {
 			c.held[m.K[0]] = true
 		}
+	case "bg":
+		c.bg = m.N == 1
 	case "drv":
 		c.driveUpdate(m)
 	case "padinstall":

@@ -90,6 +90,8 @@ func runSelfTest() int {
 	if perr := padLibCheck(); true {
 		check("game controller library", perr == nil, fmt.Sprintf("driver installed=%v err=%v", padReady(), perr))
 	}
+	beWifiBusy(true)
+	check("network and screens", true, fmt.Sprintf("%+v", beNet()))
 	s := NewServer()
 	err = s.Start()
 	check("server start", err == nil && pingLocal(s.port), fmt.Sprintf("port %d err=%v", s.port, err))

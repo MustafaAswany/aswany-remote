@@ -123,9 +123,8 @@ function connect(pc, opts) {
     // First try from the list: the saved address may be old, so look the PC up by its id once.
     if (NATIVE && !opts.again) {
       toast('بيدوّر على الكمبيوتر…');
-      const list = await discover();
+      const f = pc.id ? await locate(pc) : (await discover()).find(p => p.ip === pc.ip);
       if (!st.want || ws !== sock) return;
-      const f = pc.id ? list.find(p => p.id === pc.id) : list.find(p => p.ip === pc.ip);
       if (f) { connect({ ip: f.ip, port: f.port, id: f.id }, { again: true }); return; }
     }
     st.want = false; showConnect(); whySheet(pc);
@@ -153,6 +152,7 @@ async function whySheet(pc) {
   sheet(`<h2>الكمبيوتر مش بيرد</h2>${why ? `<p><b>${why}</b></p>` : ''}
     <p>1. اتأكد إن اللاب <b>صاحي</b>. لو قافل غطاه وشغال على شاشة تانية، الويندوز بينيّمه.<br>
     2. اتأكد إن أيقونة <b>Aswany Remote</b> ظاهرة جنب الساعة. لو مش موجودة افتح البرنامج.<br>
+    ${pc && pc.id && pcs[pc.id] && pcs[pc.id].w24 ? '<b>• لو موصّل شاشة HDMI:</b> اللاب آخر مرة كان على واي فاي 2.4 جيجا، وكابل الشاشة بيشوش عليه. وصّله بشبكة <b>5 جيجا</b>.<br>' : ''}
     3. ${far ? 'لو إنت <b>برّه البيت</b>، افتح <b>Tailscale</b> على الموبايل واتأكد إنه Connected.' : 'الاتنين على <b>نفس الواي فاي</b>.'}</p>
     <div class="acts"><button class="btn alt" id="wyC">تمام</button><button class="btn" id="wyR">جرّب تاني</button></div>`, el => {
     tap($('#wyC', el), closeSheet);
@@ -165,18 +165,16 @@ function lost() {
   $('#veil').classList.remove('hidden');
   st.tries++;
   if (st.tries === 1) $('#veilText').textContent = 'بيحاول يتصل تاني...';
-  if (st.tries === 4) whyText(st.pc).then(w => { if (!st.on) $('#veilText').textContent = w || 'الكمبيوتر مش بيرد. ممكن يكون نايم أو البرنامج مقفول. بيحاول تاني...'; });
+  if (st.tries === 2) whyText(st.pc).then(w => { if (!st.on) $('#veilText').textContent = w || (st.pc && pcs[st.pc.id] && pcs[st.pc.id].w24 ? 'الكمبيوتر مش بيرد. لو موصّل شاشة HDMI، وصّل اللاب بواي فاي 5 جيجا. بيحاول تاني...' : 'الكمبيوتر مش بيرد. ممكن يكون نايم أو البرنامج مقفول. بيحاول تاني...'); });
   clearTimeout(reT);
   reT = setTimeout(async () => {
     if (!st.want) return;
-    // The PC's address may have changed: look it up again by id every other try.
-    if (NATIVE && st.tries % 2 === 0 && st.pc && st.pc.id) {
-      const list = await discover();
-      if (!st.want || st.on) return;
-      const f = list.find(p => p.id === st.pc.id);
-      if (f) { st.pc.ip = f.ip; st.pc.port = f.port; }
-    }
-    connect(st.pc, { silent: true });
+    // Go straight for whichever address answers now; knocking blindly only every third try.
+    const was = st.tries, f = st.pc ? await locate(st.pc) : null;
+    if (!st.want || st.on || st.tries !== was) return;
+    if (f) connect({ ip: f.ip, port: f.port, id: f.id }, { silent: true });
+    else if (was % 3 === 0) connect(st.pc, { silent: true });
+    else lost();
   }, st.tries === 1 ? 300 : Math.min(800 + st.tries * 400, 3000));
 }
 tap($('#veilBtn'), () => { userLeft = true; disconnect(); });
@@ -224,7 +222,7 @@ function onMsg(m) {
 function onConnected(m) {
   st.on = true; st.sid = m.sid; st.tries = 0; st.real = m.real; st.os = m.os || 'windows';
   const p = pcs[st.hi.id];
-  if (p) { Object.assign(p, { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, macs: m.macs || p.macs || [], wan: m.wan || (isWan(st.pc.ip) ? st.pc.ip : p.wan) || '' }); save('pcs', pcs);
+  if (p) { Object.assign(p, { name: st.hi.name, ip: st.pc.ip, home: isWan(st.pc.ip) ? p.home || (isWan(p.ip) ? '' : p.ip) : st.pc.ip, w24: !!m.w24, port: st.pc.port || PORT, macs: m.macs || p.macs || [], wan: m.wan || (isWan(st.pc.ip) ? st.pc.ip : p.wan) || '' }); save('pcs', pcs);
     nat('saveTarget', { wan: p.wan, ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: p.token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
   save('last', st.hi.id);
   $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title);
@@ -245,6 +243,7 @@ function sendDevInfo() {
 function nativeState() {
   nat('setVolumeKeys', { on: !!(st.on && S.volkeys) }).catch(() => {});
   nat('keepAwake', { on: !!(st.on && S.awake) }).catch(() => {});
+  nat('steadyWifi', { on: !!st.on }).catch(() => {});
   nat('volumeSession', { on: !!(st.on && S.volkeys), vol: media.vol >= 0 ? media.vol : 50, name: st.hi ? st.hi.name : '' }).catch(() => {});
 }
 
@@ -341,11 +340,31 @@ $('#rescan').innerHTML = ic('refresh-cw');
 $('#qrBtn').innerHTML = ic('scan-line') + 'امسح QR من شاشة الكمبيوتر';
 tap($('#qrBtn'), scanQR); tap($('#qrClose'), stopQR);
 let foundList = [], userLeft = false;
+// Knock on one address and make sure it is the computer we mean.
+function knock(ip, port, id, ms) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), ms);
+  return fetch(`http://${ip}:${port || PORT}/ping`, { signal: ctl.signal }).then(r => r.json()).then(j => {
+    if (j.app !== 'aswany-remote' || (id && j.id !== id)) throw new Error('other');
+    return Object.assign(j, { ip });
+  }).finally(() => clearTimeout(t));
+}
+const homesOf = p => [...new Set([p.home, p.ip].filter(x => x && !isWan(x)))];
+const wait = ms => new Promise(r => setTimeout(r, ms));
+// Try every way to a paired computer at once and take the first that answers: its last address,
+// a search of the Wi-Fi, and its outside (Tailscale) address a moment later.
+function locate(pc) {
+  const p = pcs[pc.id] || {}, port = pc.port || p.port || PORT, wan = wanOf(p) || (isWan(pc.ip) ? pc.ip : '');
+  const homes = [...new Set([...(isWan(pc.ip) ? [] : [pc.ip]), ...homesOf(p)])];
+  const ways = homes.map(ip => knock(ip, port, pc.id, 3000));
+  if (NATIVE && pc.id) ways.push(nat('useWifi').catch(() => {}).then(() => nat('discover', { port: PORT, timeout: 3500, ips: homes, want: pc.id })).then(r => { const f = (r.list || []).find(x => x.id === pc.id); if (!f) throw new Error('none'); return f; }));
+  if (wan) ways.push(wait(homes.length ? 900 : 0).then(() => knock(wan, port, pc.id, 4000)));
+  return new Promise(ok => { let left = ways.length; if (!left) ok(null); ways.forEach(w => w.then(ok, () => { if (!--left) ok(null); })); });
+}
 async function discover() {
   let list = [];
   await nat('useWifi').catch(() => {});
   const far = NATIVE ? askWan() : null; // runs while the Wi-Fi is being searched
-  try { const r = await nat('discover', { port: PORT, timeout: 1100 }); list = (r.list || []).filter(p => p.app === 'aswany-remote'); } catch (e) {}
+  try { const r = await nat('discover', { port: PORT, timeout: 2500, ips: Object.values(pcs).flatMap(homesOf) }); list = (r.list || []).filter(p => p.app === 'aswany-remote'); } catch (e) {}
   // Only wait for the outside addresses if a paired computer was not seen on this network.
   if (far && Object.entries(pcs).some(([id, p]) => p.token && wanOf(p) && !list.some(f => f.id === id))) {
     for (const f of await far) if (!list.some(x => x.id === f.id)) list.push(f);
@@ -1522,6 +1541,7 @@ window.addEventListener('resize', refit);
 })();
 // Back from the background: the line may have died while the phone slept, so ask and give it 2.5 s.
 document.addEventListener('visibilitychange', () => {
+  if (st.on) send({ t: 'bg', n: document.hidden ? 1 : 0 }); // so the PC's log can tell "app closed" from "line cut"
   if (document.hidden || !st.on || !ws) return;
   const sock = ws, t = Date.now(); lastRx = t;
   send({ t: 'ping', n: t % 1e9 });
