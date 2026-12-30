@@ -38,6 +38,10 @@ func integrity(pid uint32) uint32 {
 		return 0
 	}
 	defer t.Close()
+	return tokenLevel(t)
+}
+
+func tokenLevel(t syscall.Token) uint32 {
 	var buf [128]byte
 	var n uint32
 	if syscall.GetTokenInformation(t, 25, &buf[0], uint32(len(buf)), &n) != nil { // TokenIntegrityLevel
@@ -47,7 +51,14 @@ func integrity(pid uint32) uint32 {
 	return *(*uint32)(unsafe.Pointer(&sid[8]))
 }
 
-var ownLevel = sync.OnceValue(func() uint32 { return integrity(uint32(os.Getpid())) })
+var ownLevel = sync.OnceValue(func() uint32 {
+	n := tokenLevel(syscall.Token(^uintptr(3))) // GetCurrentProcessToken
+	log.Printf("running with rights 0x%x", n)
+	if n == 0 {
+		n = 0x3000 // unknown: better no warning than a wrong one
+	}
+	return n
+})
 
 func above(h uintptr) bool {
 	var pid uint32
