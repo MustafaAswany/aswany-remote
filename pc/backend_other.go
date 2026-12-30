@@ -37,6 +37,13 @@ func rec(f string, a ...any) {
 	stubMu.Unlock()
 }
 
+// The stub plays an administrator window in front while ASWANY_ADMIN names an existing file.
+func stubBlocked() bool {
+	_, err := os.Stat(os.Getenv("ASWANY_ADMIN"))
+	return err == nil
+}
+func stubUnblock() bool { os.Remove(os.Getenv("ASWANY_ADMIN")); return !stubBlocked() }
+
 func beInit()           {}
 func beMove(dx, dy int) { stubX += dx; stubY += dy; rec("move %d %d", dx, dy) }
 func beMoveAbs(nx, ny float64) {

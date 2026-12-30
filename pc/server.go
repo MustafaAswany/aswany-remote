@@ -542,9 +542,10 @@ func (s *Server) watchActive() {
 			continue
 		}
 		exe, title := beActive()
-		if exe+"|"+title != last {
-			last = exe + "|" + title
-			s.broadcast(map[string]any{"t": "app", "exe": exe, "title": title})
+		adm := beBlocked()
+		if now := fmt.Sprint(exe, "|", title, "|", adm); now != last {
+			last = now
+			s.broadcast(map[string]any{"t": "app", "exe": exe, "title": title, "adm": adm})
 		}
 	}
 }
@@ -697,7 +698,7 @@ func (s *Server) welcome(c *client) {
 	}
 	s.mu.Unlock()
 	exe, title := beActive()
-	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "wan": outsideIP(), "w24": ni.band24(), "ch": true, "rs": true})
+	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "wan": outsideIP(), "w24": ni.band24(), "ch": true, "rs": true, "adm": beBlocked()})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
 	s.ensureMedia()
 	h := s.media
@@ -879,7 +880,22 @@ func (s *Server) handle(c *client, m *msg) {
 			beButton(0, true)
 			beButton(0, false)
 		}
+	case "unblock": // out of an administrator window
+		go func() {
+			defer guard("unblock")
+			c.send(map[string]any{"t": "unblocked", "ok": beUnblock(s.PairURL())})
+		}()
 	case "k":
+		if runtime.GOOS == "windows" && strings.Join(m.K, "+") == "ctrl+shift+esc" {
+			go func() {
+				defer guard("task manager")
+				if err := beTaskManager(); err != nil {
+					log.Println("task manager:", err)
+					c.send(map[string]any{"t": "say", "s": userMsg(err, "معرفش يفتح مدير المهام.")})
+				}
+			}()
+			return
+		}
 		n := m.N
 		if n < 1 {
 			n = 1

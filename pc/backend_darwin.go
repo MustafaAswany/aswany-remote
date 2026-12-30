@@ -573,3 +573,6 @@ func beGameKey(name string, down bool) bool { return beKey(name, down) }
 
 // beStayAwake tells macOS someone is using the computer (as the mouse would).
 func beStayAwake() { go exec.Command("caffeinate", "-i", "-t", "40").Run() }
+
+func stubBlocked() bool { return false }
+func stubUnblock() bool { return true }
