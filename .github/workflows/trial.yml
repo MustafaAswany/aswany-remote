@@ -1,0 +1,71 @@
+name: Trial build (nothing is published)
+on:
+  push:
+    branches: ['try/**']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.24', cache: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: bash
+        run: rm -rf pc/www && cp -r www pc/www && cp assets/icon.ico pc/icon.ico
+      - name: Update and restart from the phone
+        shell: bash
+        run: bash tools/test-update.sh
+      - name: Restart from the tray menu
+        shell: pwsh
+        run: |
+          cd pc; go build -ldflags "-H=windowsgui -X main.Version=1.9999" -o AswanyRemote.exe .
+          $env:APPDATA = "$env:RUNNER_TEMP\traycfg"; New-Item -ItemType Directory -Force $env:APPDATA | Out-Null
+          Start-Process .\AswanyRemote.exe -ArgumentList '--tray'; Start-Sleep 10
+          $old = (Get-Process AswanyRemote).Id
+          Add-Type -Name W -Namespace U -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c,string t); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);'
+          Add-Type -AssemblyName System.Windows.Forms
+          $h = [U.W]::FindWindowW('AswanyRemoteTray', $null); "tray window $h, process $old"
+          [void][U.W]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x0205); Start-Sleep 2
+          [System.Windows.Forms.SendKeys]::SendWait('{UP}{UP}{ENTER}'); Start-Sleep 8
+          Get-Content "$env:APPDATA\AswanyRemote\log.txt" -Encoding utf8
+          $new = @(Get-Process AswanyRemote -ErrorAction SilentlyContinue).Id; "now $new"
+          if (@($new).Count -ne 1 -or $new -eq $old) { "::error::tray restart failed"; exit 1 }
+          (Invoke-RestMethod http://127.0.0.1:8765/ping).ver
+          Stop-Process -Name AswanyRemote
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.24', cache: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - env: { CGO_LDFLAGS_ALLOW: '-Wl,-weak_framework,ScreenCaptureKit' }
+        run: |
+          rm -rf pc/www && cp -r www pc/www && cp assets/icon.ico pc/icon.ico
+          cd pc && CGO_ENABLED=1 GOARCH=arm64 go build -ldflags "-X main.Version=1.9999" -o AswanyRemote .
+          CGO_ENABLED=1 GOARCH=amd64 CC="clang -arch x86_64" go build -o /tmp/amd .
+      - name: Restart from the phone, as an installed app
+        run: |
+          APP="/Applications/Aswany Remote.app"; mkdir -p "$APP/Contents/MacOS"; cp pc/AswanyRemote "$APP/Contents/MacOS/"
+          sed "s/__VERSION__/1.9999/g" installer/Info.plist > "$APP/Contents/Info.plist"; codesign --force --deep --sign - "$APP"
+          open "$APP" --args --tray; sleep 8
+          node tools/test-restart.mjs AswanyRemote && node tools/test-restart.mjs AswanyRemote; code=$?
+          find "$HOME/Library/Application Support" -path '*swany*' -name log.txt -exec cat {} \;
+          exit $code
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: |
+          yes | "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          npm install --no-audit --no-fund && npx cap add android && node tools/patch-android.mjs 1 && npx cap sync android
+          cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon -q && ls -la app/build/outputs/apk/debug
+          unzip -p app/build/outputs/apk/debug/app-debug.apk assets/public/app.js | grep -c "askRestart"
