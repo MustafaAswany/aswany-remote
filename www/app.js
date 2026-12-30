@@ -159,13 +159,15 @@ async function whySheet(pc) {
     tap($('#wyR', el), () => { closeSheet(); userLeft = false; connect({ ip: pc.ip, port: pc.port, id: pc.id }); toast('بيتصل...'); });
   });
 }
-let reT;
+let reT, restartAt = 0; // restartAt: when the PC said it is restarting the program
 function lost() {
   if (!st.want) return;
   $('#veil').classList.remove('hidden');
   st.tries++;
-  if (st.tries === 1) $('#veilText').textContent = 'بيحاول يتصل تاني...';
-  if (st.tries === 2) whyText(st.pc).then(w => { if (!st.on) $('#veilText').textContent = w || (st.pc && pcs[st.pc.id] && pcs[st.pc.id].w24 ? 'الكمبيوتر مش بيرد. لو موصّل شاشة HDMI، وصّل اللاب بواي فاي 5 جيجا. بيحاول تاني...' : 'الكمبيوتر مش بيرد. ممكن يكون نايم أو البرنامج مقفول. بيحاول تاني...'); });
+  const rs = restartAt && Date.now() - restartAt < 20000, late = restartAt && !rs;
+  if (late) restartAt = 0;
+  if (st.tries === 1) $('#veilText').textContent = rs ? 'بيعيد تشغيل Aswany Remote...' : 'بيحاول يتصل تاني...';
+  if (late || (st.tries === 2 && !rs)) whyText(st.pc).then(w => { if (!st.on) $('#veilText').textContent = w || (st.pc && pcs[st.pc.id] && pcs[st.pc.id].w24 ? 'الكمبيوتر مش بيرد. لو موصّل شاشة HDMI، وصّل اللاب بواي فاي 5 جيجا. بيحاول تاني...' : 'الكمبيوتر مش بيرد. ممكن يكون نايم أو البرنامج مقفول. بيحاول تاني...'); });
   clearTimeout(reT);
   reT = setTimeout(async () => {
     if (!st.want) return;
@@ -209,6 +211,7 @@ function onMsg(m) {
     case 'stats': onStats(m.v); break;
     case 'shot': shotMeta = m; if (m.err) shotErr(m.err); break;
     case 'powok': onPow(m); break;
+    case 'restartok': onRestart(m); break;
     case 'ls': renderFs(m); break;
     case 'chatlist': onChatList(m); break;
     case 'chatmsg': onChatMsg(m.m); break;
@@ -220,7 +223,8 @@ function onMsg(m) {
   }
 }
 function onConnected(m) {
-  st.on = true; st.sid = m.sid; st.tries = 0; st.real = m.real; st.os = m.os || 'windows';
+  st.on = true; st.sid = m.sid; st.tries = 0; st.real = m.real; st.os = m.os || 'windows'; st.rs = !!m.rs;
+  if (restartAt) { restartAt = 0; toast('Aswany Remote رجع شغال'); }
   const p = pcs[st.hi.id];
   if (p) { Object.assign(p, { name: st.hi.name, ip: st.pc.ip, home: isWan(st.pc.ip) ? p.home || (isWan(p.ip) ? '' : p.ip) : st.pc.ip, w24: !!m.w24, port: st.pc.port || PORT, macs: m.macs || p.macs || [], wan: m.wan || (isWan(st.pc.ip) ? st.pc.ip : p.wan) || '' }); save('pcs', pcs);
     nat('saveTarget', { wan: p.wan, ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: p.token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
@@ -1369,9 +1373,11 @@ function renderPowerPanel(el) {
     <div class="pgrid"><button class="pk" data-p="lock">${ic('lock')}قفل</button><button class="pk" data-p="screenoff">${ic('monitor-off')}اطفي الشاشة</button><button class="pk" data-p="sleep">${ic('moon')}سكون</button>
     <button class="pk danger" data-p="restart">${ic('rotate-cw')}ريستارت</button><button class="pk danger" data-p="off">${ic('power')}اطفي</button><button class="pk" data-p="timer">${ic('hourglass')}اطفي بعد...</button></div>
     ${offTxt ? `<div class="banner">${ic('hourglass')}${offTxt}<button class="btn" id="offCancel">إلغاء</button></div>` : ''}
-    <button class="sw ${renderWatch.on ? 'on' : ''}" id="rw"><span>${ic('bell-ring')} نبّهني لما الريندر يخلص<small id="rwState">${renderWatch.on ? (renderWatch.armed ? 'شايف إن الجهاز شغال على حاجة تقيلة — هنبّهك أول ما يخلص' : 'مستني الريندر يبدأ...') : 'سيب التطبيق مفتوح، والموبايل هيرن ويهتز أول ما الجهاز يهدى'}</small></span><i class="tg"></i></button>`;
+    <button class="sw ${renderWatch.on ? 'on' : ''}" id="rw"><span>${ic('bell-ring')} نبّهني لما الريندر يخلص<small id="rwState">${renderWatch.on ? (renderWatch.armed ? 'شايف إن الجهاز شغال على حاجة تقيلة — هنبّهك أول ما يخلص' : 'مستني الريندر يبدأ...') : 'سيب التطبيق مفتوح، والموبايل هيرن ويهتز أول ما الجهاز يهدى'}</small></span><i class="tg"></i></button>
+    ${st.rs ? `<button class="sw" id="rsApp"><span>${ic('rotate-cw')} أعد تشغيل Aswany Remote<small>لو التحكم معلّق. البرنامج بس اللي هيقفل ويفتح، مش الكمبيوتر</small></span></button>` : ''}`;
   $$('[data-p]', el).forEach(b => tap(b, () => power(b.dataset.p)));
   tap($('#offCancel', el), () => send({ t: 'pow', op: 'cancel' }));
+  if (st.rs) tap($('#rsApp', el), askRestart);
   tap($('#rw', el), () => { renderWatch = { on: !renderWatch.on, hot: 0, cool: 0, armed: false }; drawPanel(); statsLoop(); if (renderWatch.on) toast('تمام — سيب التطبيق مفتوح'); });
 }
 function statsLoop() {
@@ -1410,6 +1416,14 @@ function power(op) {
   sheet(`<h2>متأكد إنك عايز ${name}؟</h2><p>أي شغل مش محفوظ ممكن يضيع.</p><div class="acts"><button class="btn alt" id="pNo">لأ</button><button class="btn" id="pOk">أيوه</button></div>`, el => {
     tap($('#pNo', el), closeSheet); tap($('#pOk', el), () => { send({ t: 'pow', op, after: 5 }); closeSheet(); });
   });
+}
+function askRestart() {
+  sheet(`<h2>تعيد تشغيل Aswany Remote؟</h2><p>الاتصال هيفصل كام ثانية ويرجع لوحده. شغلك المفتوح على الكمبيوتر مش هيتأثر.</p><div class="acts"><button class="btn alt" id="pNo">لأ</button><button class="btn" id="pOk">أيوه</button></div>`, el => {
+    tap($('#pNo', el), closeSheet); tap($('#pOk', el), () => { send({ t: 'restart' }); haptic(20); closeSheet(); });
+  });
+}
+function onRestart(m) {
+  if (m.ok) restartAt = Date.now(); else toast(m.err || 'معرفش يعيد التشغيل');
 }
 function onPow(m) {
   if (m.op === 'cancel') { shutdownAt = 0; save('offAt', 0); toast(m.ok ? 'اتلغى' : 'مفيش إطفاء متجدول'); }

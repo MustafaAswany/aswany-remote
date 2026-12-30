@@ -82,6 +82,12 @@ func goTrayClick(tag C.int) {
 			beOpen(pagesURL)
 		case 6:
 			beOpenPerm("ax")
+		case 10:
+			traySrv.restart("the menu", func(err error) {
+				if err != nil {
+					trayNotify("Aswany Remote", userMsg(err, "معرفش يعيد التشغيل."))
+				}
+			})
 		case 9:
 			os.Exit(0)
 		}

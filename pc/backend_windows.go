@@ -871,6 +871,9 @@ func beApplyUpdate(to int, prog func(got, size int64), step func(string)) error 
 	return nil
 }
 
+// beRestart starts another copy that waits for this one to close.
+func beRestart(exe string) error { return exec.Command(exe, "--tray", "--wait").Start() }
+
 func installerUpdate(to int, prog func(got, size int64), step func(string)) error {
 	p := filepath.Join(os.TempDir(), "AswanyRemote-Setup.exe")
 	if err := download(pagesURL+"AswanyRemote-Setup.exe?v="+itoa(to), p, prog); err != nil {

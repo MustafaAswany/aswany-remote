@@ -614,6 +614,10 @@ func cleanName(n string) string {
 }
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
+	if closing.Load() {
+		http.Error(w, "restarting", 503)
+		return
+	}
 	ws, err := wsUpgrade(w, r)
 	if err != nil {
 		return
@@ -693,7 +697,7 @@ func (s *Server) welcome(c *client) {
 	}
 	s.mu.Unlock()
 	exe, title := beActive()
-	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "wan": outsideIP(), "w24": ni.band24(), "ch": true})
+	c.send(map[string]any{"t": "ok", "sid": c.sid, "exe": exe, "title": title, "real": realBackend, "os": runtime.GOOS, "perm": bePerm(), "macs": hwAddrs(), "wan": outsideIP(), "w24": ni.band24(), "ch": true, "rs": true})
 	go trayNotify("Aswany Remote", c.name+" اتصل بالكمبيوتر")
 	s.ensureMedia()
 	h := s.media
@@ -981,6 +985,14 @@ func (s *Server) handle(c *client, m *msg) {
 	case "pow":
 		err := bePower(m.Op, m.After)
 		c.send(map[string]any{"t": "powok", "op": m.Op, "after": m.After, "ok": err == nil})
+	case "restart": // the program itself, not the computer
+		go s.restart(fmt.Sprintf("phone %q", c.name), func(err error) {
+			a := map[string]any{"t": "restartok", "ok": err == nil}
+			if err != nil {
+				a["err"] = userMsg(err, "معرفش يعيد التشغيل.")
+			}
+			c.send(a)
+		})
 	case "open":
 		u, err := url.Parse(strings.TrimSpace(m.URL))
 		if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" {
@@ -1112,13 +1124,11 @@ func (s *Server) updateLoop() {
 	}
 	time.Sleep(20 * time.Second)
 	var tried time.Time
+	if st, _ := s.upd.get(); st.St == "failed" {
+		tried = time.Now() // the update that restarted us did not take: not again right away
+	}
 	for {
-		if st, _ := s.upd.get(); st.St != "done" && st.St != "failed" { // leave a result on screen until it is seen
-			s.upd.check()
-			if st, _ := s.upd.get(); st.St == "failed" { // a silent background check: no need to alarm anyone
-				s.upd.set(func(u *UpdState) { *u = UpdState{St: "idle"} })
-			}
-		}
+		s.upd.quietCheck()
 		_, next := s.upd.get()
 		// Install by itself, but never while someone is using the remote.
 		if next > 0 && beAutoUpdateOK() && time.Since(tried) > 6*time.Hour {

@@ -85,6 +85,7 @@ const (
 	cmdUpdate    = 4
 	cmdSite      = 5
 	cmdKick      = 6
+	cmdRestart   = 7
 	cmdQuit      = 9
 )
 
@@ -170,6 +171,7 @@ func trayMenu() {
 	}
 	add(cmdSite, "صفحة التحميل (تطبيق الموبايل)", 0)
 	pAppendMenu.Call(m, 0x800, 0, 0)
+	add(cmdRestart, "إعادة تشغيل البرنامج", 0)
 	add(cmdQuit, "خروج", 0)
 
 	var pt point
@@ -192,6 +194,12 @@ func trayMenu() {
 	case cmdUpdate: // the window shows every step and the result
 		go traySrv.upd.install()
 		go traySrv.openAt("set")
+	case cmdRestart:
+		go traySrv.restart("the tray menu", func(err error) {
+			if err != nil {
+				trayNotify("Aswany Remote", userMsg(err, "معرفش يعيد التشغيل."))
+			}
+		})
 	case cmdQuit:
 		pShellNotifyIcon.Call(2, uintptr(unsafe.Pointer(trayData())))
 		os.Exit(0)

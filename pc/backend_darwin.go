@@ -503,6 +503,23 @@ func beApplyUpdate(to int, prog func(got, size int64), step func(string)) error 
 	return nil
 }
 
+// beRestart starts another copy that waits for this one to close. It goes through "open", like a
+// double click would, so macOS keeps the app's permissions.
+func beRestart(exe string) error {
+	if i := strings.Index(exe, ".app/Contents/MacOS/"); i > 0 {
+		out, err := exec.Command("open", "-n", exe[:i+4], "--args", "--tray", "--wait").CombinedOutput()
+		if err != nil {
+			return errors.New("open: " + err.Error() + " " + strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	c := exec.Command(exe, "--tray", "--wait")
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return c.Start()
+}
+
+func trayRemove() {} // the menu bar icon goes away with the program
+
 func beClipSeq() uint32 { return uint32(C.mac_clip_count()) }
 
 // bePauseMedia: macOS has no "pause only" key, so mute the sound during a call instead.

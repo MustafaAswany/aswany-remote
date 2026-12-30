@@ -136,6 +136,34 @@ func (u *updater) checkLocked() error {
 	return nil
 }
 
+// quietCheck is the hourly look for a newer version. The result of the last update ("done",
+// "failed") stays on screen until somebody sees it, but it must not stop the checks: on a computer
+// nobody sits at, it would never be dismissed and the program would stay on that version for good.
+func (u *updater) quietCheck() {
+	u.run.Lock()
+	defer u.run.Unlock()
+	if st, _ := u.get(); st.St == "done" || st.St == "failed" {
+		n, err := latestBuild()
+		if err != nil {
+			log.Println("update check:", err)
+			return
+		}
+		u.mu.Lock()
+		defer u.mu.Unlock()
+		if n > buildNumber() {
+			u.next = n
+			if u.s.St == "done" {
+				u.s = UpdState{St: "available", To: verName(n)}
+			}
+		}
+		return
+	}
+	u.checkLocked()
+	if st, _ := u.get(); st.St == "failed" { // a silent background check: no need to alarm anyone
+		u.set(func(s *UpdState) { *s = UpdState{St: "idle"} })
+	}
+}
+
 // install checks, downloads and installs. On success the program restarts, so this
 // normally only returns when something went wrong or there was nothing newer.
 func (u *updater) install() {

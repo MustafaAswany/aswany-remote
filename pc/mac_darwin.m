@@ -614,6 +614,7 @@ void mac_tray_run(const void *icon, int iconLen) {
         addItem(@"شيك على تحديث…", 8);
         addItem(@"صفحة التحميل (تطبيق الموبايل)", 5);
         [gMenu addItem:[NSMenuItem separatorItem]];
+        addItem(@"إعادة تشغيل البرنامج", 10);
         addItem(@"خروج", 9);
         // Main menu (shown when the app is in the Dock): Quit, plus Edit so copy/paste work in the window.
         NSMenu *bar = [NSMenu new];

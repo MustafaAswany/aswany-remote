@@ -10,6 +10,7 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"time"
@@ -268,6 +269,13 @@ func padInstall() error {
 func padLibCheck() error { return nil }
 
 func beStayAwake() {}
+
+// beRestart: the stub has no single-copy lock, so the new copy simply starts a moment later.
+func beRestart(exe string) error {
+	return exec.Command("sh", "-c", `sleep 1; exec "$0" --tray --wait`, exe).Start()
+}
+
+func trayRemove() {}
 
 func beApplyUpdate(to int, prog func(got, size int64), step func(string)) error {
 	if os.Getenv("ASWANY_UPDFAIL") != "" {

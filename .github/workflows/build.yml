@@ -57,7 +57,11 @@ jobs:
           go build -trimpath -ldflags "-H=windowsgui -s -w -X main.Version=1.${VERSION}" -o AswanyRemote.exe .
           ls -la AswanyRemote.exe
 
-      - name: Test a real self-update on Windows
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Test a real self-update and restart on Windows
         shell: bash
         run: bash tools/test-update.sh
 
