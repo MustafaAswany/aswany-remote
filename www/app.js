@@ -181,6 +181,7 @@ function lost() {
 }
 tap($('#veilBtn'), () => { userLeft = true; disconnect(); });
 function disconnect() {
+  setAdm(false);
   st.want = false; st.on = false; clearTimeout(reT); clearInterval(pingT); clearInterval(devT);
   if (ws) { ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch (e) {} ws = null; }
   $('#veil').classList.add('hidden'); nativeState(); showConnect();
@@ -201,7 +202,9 @@ function onMsg(m) {
     case 'paired': pcs[st.hi.id] = Object.assign(pcs[st.hi.id] || {}, { name: st.hi.name, ip: st.pc.ip, port: st.pc.port || PORT, token: m.token }); save('pcs', pcs); closeSheet(); haptic(30); break;
     case 'ok': onConnected(m); break;
     case 'pong': { const ms = (Date.now() % 1e9) - m.n; st.ping = ms >= 0 && ms < 5000 ? ms : 0; break; }
-    case 'app': setApp(m.exe, m.title); break;
+    case 'app': setApp(m.exe, m.title); setAdm(m.adm); break;
+    case 'unblocked': onUnblocked(m.ok); break;
+    case 'say': toast(m.s, { label: 'تمام', fn() {} }); break;
     case 'media': onMedia(m.m); break;
     case 'clip': onClip(m.s); break;
     case 'clipok': toast(m.ok ? 'اتبعت للكمبيوتر' : 'معرفش يكتب على الكليببورد'); break;
@@ -229,7 +232,7 @@ function onConnected(m) {
   if (p) { Object.assign(p, { name: st.hi.name, ip: st.pc.ip, home: isWan(st.pc.ip) ? p.home || (isWan(p.ip) ? '' : p.ip) : st.pc.ip, w24: !!m.w24, port: st.pc.port || PORT, macs: m.macs || p.macs || [], wan: m.wan || (isWan(st.pc.ip) ? st.pc.ip : p.wan) || '' }); save('pcs', pcs);
     nat('saveTarget', { wan: p.wan, ip: st.pc.ip, port: st.pc.port || PORT, id: dev.id, token: p.token, pcid: st.hi.id, name: st.hi.name }).catch(() => {}); }
   save('last', st.hi.id);
-  $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title);
+  $('#veil').classList.add('hidden'); showMain(); setApp(m.exe, m.title); setAdm(m.adm);
   clearInterval(pingT); lastRx = Date.now(); pingT = setInterval(checkLine, 2500);
   nativeState(); st.qk = '';
   send({ t: 'sync', on: !!S.clipSync }); setTimeout(pushPhoneClip, 400); processShared();
@@ -560,6 +563,26 @@ function setApp(exe, title) {
   st.exe = exe || ''; st.title = title || '';
   renderCtx(); renderSmart();
   if (curPanel === 'deck' && S.deckAuto) drawPanel();
+}
+// An administrator program is in front: Windows drops every click and key from the phone until it is not.
+let admT;
+function setAdm(on) {
+  const el = $('#adm'), was = !el.classList.contains('hidden');
+  if (!!on === was) return;
+  clearTimeout(admT); el.classList.toggle('hidden', !on);
+  if (!on) return;
+  haptic(30);
+  el.innerHTML = `${ic('lock')}<span><b>الماوس والكيبورد واقفين</b>البرنامج اللي قدامك شغال كأدمن، وويندوز مانع التحكم فيه</span><button>اخرج منه</button>`;
+  tap($('button', el), () => {
+    send({ t: 'unblock' }); $('button', el).textContent = 'ثواني…';
+    clearTimeout(admT); admT = setTimeout(() => onUnblocked(false), 9000);
+  });
+}
+function onUnblocked(ok) {
+  clearTimeout(admT);
+  if (ok) { setAdm(false); toast('تمام، الماوس رجع'); return; }
+  const b = $('#adm button'); if (b) b.textContent = 'جرّب تاني';
+  toast('ويندوز رافض. لازم يتقفل من عند الكمبيوتر');
 }
 const mediaLive = () => media.st === 'playing' || media.st === 'paused';
 function renderCtx() {

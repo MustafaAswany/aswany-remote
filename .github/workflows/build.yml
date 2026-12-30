@@ -84,7 +84,9 @@ jobs:
             out/AswanyRemote-Setup.exe
             out/AswanyRemote.exe
 
+  # "[no mac]" in the commit message leaves the Mac copy out of a release.
   mac:
+    if: ${{ !contains(github.event.head_commit.message, '[no mac]') }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
