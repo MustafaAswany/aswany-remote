@@ -1,0 +1,51 @@
+name: Trial build (nothing is published)
+on:
+  push:
+    branches: ['try/**']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.24', cache: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: pwsh
+        run: |
+          New-Item -ItemType Directory C:\tt -Force | Out-Null
+          Copy-Item -Recurse www pc\www; Copy-Item assets\icon.ico pc\icon.ico
+          cd pc; go build -ldflags "-H=windowsgui -X main.Version=1.9999" -o C:\tt\AswanyRemote.exe .; cd ..
+          $src = @'
+          using System; using System.Runtime.InteropServices; using System.Diagnostics;
+          class T {
+            [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+            [DllImport("user32.dll")] static extern bool GetCursorPos(out P p);
+            [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+            [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint a,bool b,uint pid);
+            [DllImport("advapi32.dll",SetLastError=true)] static extern bool OpenProcessToken(IntPtr p,uint a,out IntPtr t);
+            [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr t,int c,byte[] b,int l,out int r);
+            [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr s,int n);
+            [DllImport("advapi32.dll",SetLastError=true)] static extern bool DuplicateTokenEx(IntPtr t,uint a,IntPtr s,int i,int k,out IntPtr n);
+            [DllImport("advapi32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool ConvertStringSidToSidW(string s,out IntPtr p);
+            [DllImport("advapi32.dll",SetLastError=true)] static extern bool SetTokenInformation(IntPtr t,int c,ref L l,int n);
+            [DllImport("advapi32.dll",SetLastError=true,CharSet=CharSet.Unicode)] static extern bool CreateProcessWithTokenW(IntPtr t,int f,string a,string c,uint cf,IntPtr e,string d,ref S s,out Q q);
+            struct P { public int x,y; } struct L { public IntPtr sid; public int attr; } struct Q { public IntPtr p,t; public int pid,tid; }
+            [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)] struct S { public int cb; public string r,desk,title; public int x,y,xs,ys,xc,yc,fa,fl; public short sw,r2; public IntPtr r3,i,o,e; }
+            static string Il(uint pid){ var p=OpenProcess(0x1000,false,pid); IntPtr t; if(p==IntPtr.Zero) return "no-open"; if(!OpenProcessToken(p,8,out t)) return "no-token"; var b=new byte[64]; int r; GetTokenInformation(t,25,b,64,out r); var g=GCHandle.Alloc(b,GCHandleType.Pinned); try { GetTokenInformation(t,25,b,64,out r); return "0x"+Marshal.ReadInt32(GetSidSubAuthority(Marshal.ReadIntPtr(g.AddrOfPinnedObject()),0)).ToString("x"); } finally { g.Free(); } }
+            static void Main(string[] a){
+              if(a[0]=="look"){ uint pid; GetWindowThreadProcessId(GetForegroundWindow(),out pid); string n="?"; try{n=Process.GetProcessById((int)pid).ProcessName;}catch{} P p; GetCursorPos(out p); Console.WriteLine("front "+n+" "+Il(pid)+" at "+p.x+","+p.y); return; }
+              IntPtr t,n2,sid; OpenProcessToken(Process.GetCurrentProcess().Handle,0xF01FF,out t); DuplicateTokenEx(t,0x2000000,IntPtr.Zero,2,1,out n2); ConvertStringSidToSidW("S-1-16-8192",out sid);
+              var l=new L{sid=sid,attr=0x20}; Console.WriteLine("lowered "+SetTokenInformation(n2,25,ref l,Marshal.SizeOf(typeof(L))+20));
+              var s=new S(); s.cb=Marshal.SizeOf(typeof(S)); Q q; bool ok=CreateProcessWithTokenW(n2,1,null,a[1],0x10,IntPtr.Zero,"C:\\tt",ref s,out q); Console.WriteLine("started "+ok+" "+Marshal.GetLastWin32Error()); System.Threading.Thread.Sleep(3000); Console.WriteLine("runs at "+Il((uint)q.pid));
+            }
+          }
+          '@
+          Set-Content t.cs $src; & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /out:C:\tt\t.exe t.cs
+          "UAC: " + (Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System).EnableLUA
+          icacls "$env:APPDATA" /setintegritylevel "(OI)(CI)M" | Out-Null
+          C:\tt\t.exe run "C:\tt\AswanyRemote.exe --tray"; Start-Sleep 8
+          node tools/trial-admin.mjs
+          Get-Content "$env:APPDATA\AswanyRemote\log.txt" -Encoding utf8 | Select-Object -Last 14
