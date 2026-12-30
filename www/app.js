@@ -715,7 +715,7 @@ function trailDraw() {
   strip.addEventListener('touchstart', e => { e.preventDefault(); sy0 = e.targetTouches[0].clientY; }, { passive: false });
   strip.addEventListener('touchmove', e => { e.preventDefault(); const y = e.targetTouches[0].clientY; scrollBy(0, (y - sy0) * 1.4); sy0 = y; }, { passive: false });
 
-  $$('#mbtns button').forEach(b => {
+  $$('#mbtns button, #vbtns button').forEach(b => {
     const n = () => { const x = +b.dataset.b; return S.lefty && x !== 2 ? 1 - x : x; };
     b.addEventListener('touchstart', e => { e.preventDefault(); b.classList.add('down'); send({ t: 'b', b: n(), d: 1 }); haptic(10); }, { passive: false });
     const up = e => { e.preventDefault(); b.classList.remove('down'); send({ t: 'b', b: n(), d: 0 }); };
