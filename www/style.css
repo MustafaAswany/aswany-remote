@@ -172,7 +172,12 @@ input:focus,textarea:focus{border-color:var(--red2)}
 .krow button{flex:none;min-width:46px;height:40px;padding:0 10px;border-radius:10px;background:var(--s3);font-size:13px;font-weight:700;display:grid;place-items:center}
 .krow button:active{background:var(--red)}
 .krow button.on{background:var(--red);color:#fff}
-.krow button.x{background:none;color:var(--red3)}
+.krow button small{font-size:10px;font-weight:400;color:var(--mut);line-height:1}
+.krow.cuts button{height:44px;gap:0;align-content:center;background:#9e3e3933}
+.ktop{display:flex;align-items:center;gap:8px;direction:rtl;padding:0 2px 5px}
+#kbar .ktop .typed{flex:1;min-width:0;padding:0;line-height:22px}
+.ktop .x{flex:none;order:-1;display:flex;align-items:center;gap:2px;height:36px;padding:0 10px;border-radius:10px;background:var(--red);color:#fff}
+.ktop .x svg{width:18px;height:18px}
 
 /* ---------- chips, cards, lists ---------- */
 .chips{display:flex;gap:6px;overflow-x:auto;flex:none;padding-bottom:2px;scrollbar-width:none}

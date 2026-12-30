@@ -992,6 +992,8 @@ const kb = $('#kb'), SENT = '​​​​';
 let kbPrev = SENT, mods = {}, kbOpen = false, typed = '', fRow = false;
 const AR = 'ضصثقفغعهخحجدشسيبلاتنمكطئءؤرىةوزظذ', EN = "qwertyuiop[]asdfghjkl;'zxcvnm,./`";
 function charKey(ch) {
+  if (!ch) return null;
+  if ('أإآٱ'.includes(ch)) ch = 'ا'; if (ch === 'ﻻ' || ch === 'لا') return 'b';
   const i = AR.indexOf(ch); if (i >= 0) ch = EN[i];
   ch = ch.toLowerCase();
   if (/^[a-z0-9]$/.test(ch) || "[];',./\\-=`".includes(ch)) return ch;
@@ -1000,44 +1002,79 @@ function charKey(ch) {
 }
 function resetKb() { kb.value = SENT; kbPrev = SENT; try { kb.setSelectionRange(SENT.length, SENT.length); } catch (e) {} }
 const activeMods = () => ['ctrl', 'alt', 'shift', 'win'].filter(m => mods[m]);
-function clearMods() { mods = {}; drawKbar(); }
+// A held Ctrl (finger still on it) stays on after a shortcut, like on a real keyboard; a tapped one is used once.
+let heldMod = '', heldUsed = false, ghost = '';
+function clearMods() { const h = heldMod; mods = {}; if (h) { mods[h] = true; heldUsed = true; } markMods(); }
 kb.addEventListener('input', e => {
   const v = kb.value; let p = 0; const max = Math.min(v.length, kbPrev.length);
   while (p < max && v[p] === kbPrev[p]) p++;
-  const removed = [...kbPrev.slice(p)].length, added = v.slice(p).replace(/​/g, '');
+  const removed = [...kbPrev.slice(p)].length; let added = v.slice(p).replace(/​/g, '');
   kbPrev = v;
-  const am = activeMods();
-  if (am.length && added.length === 1 && charKey(added)) { keys(am.concat(charKey(added))); clearMods(); showTyped(am.join('+') + '+' + added, true); resetKb(); return; }
+  // Some phone keyboards still hold the letter of the last shortcut and hand it back with the next one.
+  if (ghost && added) { if (e.isComposing && added.length === 2 && added[0] === ghost) added = added[1]; ghost = ''; }
+  const am = activeMods(), word = added.trim() || added;
+  // With Ctrl, Alt or Win on nobody is writing text: whatever the keyboard adds around it, the last letter is the shortcut.
+  const ch = word.endsWith('لا') ? 'لا' : [...word].pop() || '';
+  if (am.length && charKey(ch) && (word === ch || am.some(m => m !== 'shift'))) { shortcut(am, charKey(ch), ch); ghost = ch; resetKb(); return; }
+  if (removed && !added && am.length) { shortcut(am, 'backspace', 'Backspace'); if (v.length < 2) resetKb(); return; }
   if (removed) { keys(['backspace'], removed); typed = [...typed].slice(0, -removed).join(''); }
   if (added) { send({ t: 'tx', s: added }); typed = (typed + added).slice(-60); if (am.length) clearMods(); }
   showTyped(typed);
   if (!e.isComposing && (v.length > 80 || v.length < 2)) resetKb();
 });
+function shortcut(am, k, label) { keys(am.concat(k)); clearMods(); showTyped(am.join('+') + '+' + label, true); }
 kb.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); keys(activeMods().concat('enter')); typed = ''; showTyped(''); resetKb(); } });
 kb.addEventListener('blur', () => { if (kbOpen) setTimeout(() => { if (kbOpen && document.activeElement !== kb) closeKb(); }, 250); });
 function showTyped(t, combo) { const el = $('#kbar .typed'); if (el) el.innerHTML = t ? (combo ? 'اختصار: ' : 'بتكتب: ') + `<b>${esc(t)}</b>` : 'اكتب بكيبورد الموبايل (عربي، إنجليزي، أو بالصوت)'; }
+const CTRL_ROW = [['a', 'تحديد الكل'], ['c', 'نسخ'], ['v', 'لصق'], ['x', 'قص'], ['z', 'تراجع'], ['y', 'إعادة'], ['s', 'حفظ'], ['f', 'بحث'], ['n', 'جديد'], ['t', 'تاب جديد'], ['w', 'قفل'], ['p', 'طباعة']];
 function drawKbar() {
   const K = (label, k, cls) => `<button data-k="${esc(k)}" class="${cls || ''}">${label}</button>`;
   const ML = isMac() ? { ctrl: '⌘ Cmd', alt: '⌥ Opt', shift: '⇧ Shift', win: '⌃ Ctrl' } : { ctrl: 'Ctrl', alt: 'Alt', shift: 'Shift', win: 'Win' };
-  const M = m => `<button data-m="${m}" class="${mods[m] ? 'on' : ''}">${ML[m]}</button>`;
-  $('#kbar').innerHTML = `<div class="typed"></div>
-    <div class="krow">${K('Esc', 'esc')}${K('Tab', 'tab')}${M('ctrl')}${M('alt')}${M('shift')}${M('win')}${K(ic('arrow-left'), 'left')}${K(ic('arrow-up'), 'up')}${K(ic('arrow-down'), 'down')}${K(ic('arrow-right'), 'right')}${K('Del', 'del')}${K('Home', 'home')}${K('End', 'end')}${K('PgUp', 'pgup')}${K('PgDn', 'pgdn')}<button data-f="1" class="${fRow ? 'on' : ''}">F1-12</button><button data-x="1" class="x">${ic('chevron-down')}</button></div>
+  const M = m => `<button data-m="${m}">${ML[m]}</button>`;
+  $('#kbar').innerHTML = `<div class="ktop"><button data-x="1" class="x" aria-label="اقفل الكيبورد">${ic('keyboard')}${ic('chevron-down')}</button><div class="typed"></div></div>
+    <div class="krow cuts hidden">${CTRL_ROW.map(c => K(`${c[0].toUpperCase()}<small>${c[1]}</small>`, c[0])).join('')}</div>
+    <div class="krow">${K('Esc', 'esc')}${K('Tab', 'tab')}${M('ctrl')}${M('alt')}${M('shift')}${M('win')}${K(ic('arrow-left'), 'left')}${K(ic('arrow-up'), 'up')}${K(ic('arrow-down'), 'down')}${K(ic('arrow-right'), 'right')}${K('Del', 'del')}${K('Home', 'home')}${K('End', 'end')}${K('PgUp', 'pgup')}${K('PgDn', 'pgdn')}<button data-f="1" class="${fRow ? 'on' : ''}">F1-12</button></div>
     ${fRow ? `<div class="krow">${Array.from({ length: 12 }, (_, i) => K('F' + (i + 1), 'f' + (i + 1))).join('')}</div>` : ''}`;
   showTyped(typed);
   $$('#kbar button').forEach(b => {
-    b.addEventListener('mousedown', e => e.preventDefault());
-    b.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+    const mod = b.dataset.m; let at = null, was = false;
     const act = () => {
       haptic(8);
-      if (b.dataset.m) { mods[b.dataset.m] = !mods[b.dataset.m]; drawKbar(); }
+      if (mod) { mods[mod] = !mods[mod]; markMods(); }
       else if (b.dataset.f) { fRow = !fRow; drawKbar(); }
       else if (b.dataset.x) closeKb();
-      else { keys(activeMods().concat(b.dataset.k)); if (activeMods().length) clearMods(); }
+      else if (activeMods().length) shortcut(activeMods(), b.dataset.k, b.dataset.k.toUpperCase());
+      else keys([b.dataset.k]);
     };
-    b.addEventListener('touchend', e => { e.preventDefault(); act(); }, { passive: false });
+    b.addEventListener('mousedown', e => e.preventDefault()); // the text box keeps the focus, so the phone's keyboard stays
+    b.addEventListener('touchstart', e => {
+      const t = e.changedTouches[0]; at = { x: t.clientX, y: t.clientY };
+      if (mod) { was = !!mods[mod]; mods[mod] = true; heldMod = mod; heldUsed = false; markMods(); }
+    }, { passive: true });
+    const drop = () => { if (mod && heldMod === mod) heldMod = ''; const a = at; at = null; return a; };
+    b.addEventListener('touchend', e => {
+      const t = e.changedTouches[0], a = drop(); if (e.cancelable) e.preventDefault(); if (!a) return;
+      if (Math.hypot(t.clientX - a.x, t.clientY - a.y) > 12) { if (mod) { mods[mod] = was; markMods(); } return; } // that was a scroll
+      if (mod) { mods[mod] = !was && !heldUsed; haptic(8); markMods(); } else act();
+    }, { passive: false });
+    b.addEventListener('touchcancel', () => { if (drop() && mod) { mods[mod] = was; markMods(); } });
     b.addEventListener('click', e => { if (e.detail) act(); });
   });
+  markMods();
+}
+function markMods() {
+  $$('#kbar [data-m]').forEach(b => b.classList.toggle('on', !!mods[b.dataset.m]));
+  const c = $('#kbar .cuts'); if (c && c.classList.toggle('hidden', !mods.ctrl)) c.scrollLeft = 0;
   placeKbar();
+}
+// The phone's own "hide keyboard" button (or Back) should close all of it, not leave our row behind.
+let imeW = 0, imeFull = 0, imeUp = false;
+function watchIme(vv) {
+  if (!kbOpen || vv.scale > 1.01) return;
+  if (vv.width !== imeW) { imeW = vv.width; imeFull = 0; imeUp = false; return; } // turned sideways: heights no longer compare
+  if (!imeFull) return;
+  if (vv.height < imeFull - 120) imeUp = true;
+  else if (imeUp && vv.height > imeFull - 40) closeKb();
 }
 function placeKbar() {
   const vv = window.visualViewport; if (!vv) return;
@@ -1048,9 +1085,15 @@ function placeKbar() {
   $('#pg-screen').style.setProperty('--vkb', pad + 'px');
   if (curPage === 'screen') refit();
 }
-if (window.visualViewport) { visualViewport.addEventListener('resize', placeKbar); visualViewport.addEventListener('scroll', placeKbar); }
-function openKb() { if (curPanel) closePanel(); kbOpen = true; typed = ''; $('#kbar').classList.remove('hidden'); $('#dock').classList.add('hidden'); drawKbar(); kb.style.pointerEvents = 'auto'; resetKb(); kb.focus(); setTimeout(placeKbar, 350); }
-function closeKb() { if (!kbOpen) return; kbOpen = false; kb.blur(); kb.style.pointerEvents = 'none'; $('#kbar').classList.add('hidden'); $('#dock').classList.remove('hidden'); mods = {}; ['#main', '#pg-screen'].forEach(s => { $(s).style.paddingBottom = ''; }); $('#pg-screen').style.setProperty('--vkb', '0px'); if (curPage === 'screen') refit(); }
+if (window.visualViewport) { visualViewport.addEventListener('resize', () => { watchIme(visualViewport); placeKbar(); }); visualViewport.addEventListener('scroll', placeKbar); }
+function toggleKb() { kbOpen ? closeKb() : openKb(); }
+function openKb() {
+  if (curPanel) closePanel();
+  const vv = window.visualViewport; if (vv) { imeW = vv.width; imeFull = vv.height; imeUp = false; }
+  ghost = ''; $('#vKb').classList.add('on');
+  kbOpen = true; typed = ''; $('#kbar').classList.remove('hidden'); $('#dock').classList.add('hidden'); drawKbar(); kb.style.pointerEvents = 'auto'; resetKb(); kb.focus(); setTimeout(placeKbar, 350);
+}
+function closeKb() { if (!kbOpen) return; kbOpen = false; heldMod = ''; $('#vKb').classList.remove('on'); kb.blur(); kb.style.pointerEvents = 'none'; $('#kbar').classList.add('hidden'); $('#dock').classList.remove('hidden'); mods = {}; ['#main', '#pg-screen'].forEach(s => { $(s).style.paddingBottom = ''; }); $('#pg-screen').style.setProperty('--vkb', '0px'); if (curPage === 'screen') refit(); }
 
 /* ---------- shortcut decks ---------- */
 const deckById = id => DECKS.find(d => d.id === id) || DECKS[0];
@@ -1435,7 +1478,7 @@ function onPow(m) {
 /* ---------- screen view ---------- */
 let shotMeta = null, shotBusy = false, shotOn = false, shotURL = '', vw = { s: 1, x: 0, y: 0, fit: 1, iw: 0, ih: 0, px: .5, py: .5 }, shotT, shotMon = 0, shotCount = 1, fpsN = 0, fpsT = 0;
 $('#vQ').innerHTML = ic('scan-line'); $('#vKb').innerHTML = ic('keyboard') + 'كيبورد'; $('#vWide').innerHTML = ic('rectangle-horizontal') + 'بالعرض'; $('#vShot').innerHTML = ic('camera') + 'صوّرها'; $('#vPeek').innerHTML = ic('chevron-left');
-tap($('#vKb'), openKb);
+tap($('#vKb'), toggleKb); $('#vKb').addEventListener('mousedown', e => e.preventDefault());
 tap($('#vQ'), () => { S.shotQ = (S.shotQ + 1) % 3; saveS(); rails(true); toast(['جودة خفيفة (أسرع)', 'جودة متوسطة', 'جودة عالية'][S.shotQ]); });
 tap($('#vFit'), () => { if (vw.s > vw.fit * 1.01) { vw.s = vw.fit; center(); } else { vw.s = fillScale(); lookAt(vw.px, vw.py, .5); } applyView(); rails(true); });
 tap($('#vShot'), () => { rails(true); send({ t: 'chatshot' }); toast('اتصوّرت — هتلاقيها في المشاركة', { label: 'افتح', fn: () => { history.back(); setTimeout(() => openPage('chat'), 50); } }); });
