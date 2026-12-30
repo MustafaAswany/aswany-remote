@@ -27,7 +27,7 @@ jobs:
           $old = (Get-Process AswanyRemote).Id
           Add-Type -Name W -Namespace U -MemberDefinition '[DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c,string t); [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);'
           Add-Type -AssemblyName System.Windows.Forms
-          $h = [U.W]::FindWindowW('AswanyRemoteTray', $null); "tray window $h, process $old"
+          $h = [U.W]::FindWindowW('AswanyRemoteTray', 'AswanyRemoteTrayWnd'); "tray window $h, process $old"
           [void][U.W]::PostMessageW($h, 0x8001, [IntPtr]::Zero, [IntPtr]0x0205); Start-Sleep 2
           [System.Windows.Forms.SendKeys]::SendWait('{UP}{UP}{ENTER}'); Start-Sleep 8
           Get-Content "$env:APPDATA\AswanyRemote\log.txt" -Encoding utf8
